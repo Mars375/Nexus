@@ -28,7 +28,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from nexus.adapters import codex_cli, codex_git, codex_network, codex_process, run_commit
-from nexus.adapters.base import Dispatched, RunInfo, WatchResult
+from nexus.adapters.base import STOPPED_MARKERS, Dispatched, RunInfo, StopUnconfirmed, WatchResult
 from nexus.adapters.codex_job import Job as _Job
 from nexus.adapters.codex_translate import BREACH_SUBJECT
 from nexus.adapters.registry import AdapterRegistry
@@ -149,7 +149,7 @@ class CodexAdapter:
             del self._jobs[ref]
 
     def _stopped_marker(self, ref: str) -> Path:
-        return self.worktrees / ".stopped" / ref
+        return self.worktrees.parent / STOPPED_MARKERS / ref  # under the data dir
 
     def close(self) -> None:
         """At server shutdown: stop every process still running, and note it, so that a run
@@ -285,7 +285,7 @@ class CodexAdapter:
             never_launched = run.external_ref is None and run.native_status != "dispatching"
             if never_launched or self._stopped_marker(run.ref).exists():
                 return
-            raise RuntimeError("processus inconnu depuis le redémarrage : arrêt non confirmé")
+            raise StopUnconfirmed(STOPPED_MARKERS)
         if not codex_process.kill_tree(job.process):
             raise RuntimeError("arrêt du processus non confirmé")
         commit_wins(job, self._settle)  # after a commit attempt, the commit wins (§1.3)

@@ -20,6 +20,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from nexus import secrets
 from nexus.adapters.base import Adapter, LaunchUncertain, RunAlreadyCommitted, RunEvent, RunInfo
+from nexus.adapters.cancel_warnings import CancelWarnings
 from nexus.adapters.registry import AdapterRegistry
 from nexus.clock import now
 from nexus.events import service as events
@@ -175,7 +176,9 @@ def _fail(factory: sessionmaker[Session], adapter: Adapter, run: RunInfo, cause:
     _finish(factory, run, status="failed")
 
 
-def _cancel(factory: sessionmaker[Session], adapter: Adapter | None, run: RunInfo) -> None:
+def _cancel(
+    factory: sessionmaker[Session], adapter: Adapter | None, run: RunInfo, warned: CancelWarnings
+) -> None:
     """Stop the executor, then close the run. No adapter: the run was never launched."""
     if adapter is not None:
         try:
@@ -185,12 +188,14 @@ def _cancel(factory: sessionmaker[Session], adapter: Adapter | None, run: RunInf
             # the run ends on it (`done`, with its proof), never `cancelled` (spec #186, §1.3).
             # Same thread and same `tick_lock` as a plain watch: neither `_cancel` nor `_watch`
             # takes a lock, and `cancel` released the job's locks before it raised.
+            warned.cleared(run.run_id)
             _watch(factory, adapter, run)
             return
         except Exception as exc:  # the message could carry a secret: type only
             # Still possibly running: the run stays open and the cancel is retried next tick.
-            log.warning("annulation de %s : %s", run.ref, type(exc).__name__)
+            warned.failed(run, exc)  # once per state change, then DEBUG (#200)
             return
+    warned.cleared(run.run_id)
     _close_cancelled(factory, adapter, run)
 
 
@@ -302,9 +307,10 @@ def _step(factory: sessionmaker[Session], registry: AdapterRegistry, run_id: int
     adapter = registry.get(run.executor)
     if cancel_requested and run.status in CANCELLABLE:
         if not _launched(run):
-            _cancel(factory, None, run)  # nothing to stop: no call to the executor, whoever it is
+            # Nothing to stop: no call to the executor, whoever it is.
+            _cancel(factory, None, run, registry.cancel_warnings)
         elif adapter is not None:
-            _cancel(factory, adapter, run)
+            _cancel(factory, adapter, run, registry.cancel_warnings)
         return
     if adapter is None:
         return  # no adapter in this process: the run is left alone, not guessed at
@@ -328,7 +334,7 @@ def _step(factory: sessionmaker[Session], registry: AdapterRegistry, run_id: int
             return
         run, cancel_requested = dispatched
         if cancel_requested:  # clicked while the executor was being reached: stop it, no watch
-            _cancel(factory, adapter, run)
+            _cancel(factory, adapter, run, registry.cancel_warnings)
             return
     _watch(factory, adapter, run)
 
@@ -348,6 +354,7 @@ def _tick(factory: sessionmaker[Session], registry: AdapterRegistry) -> None:
                 (Run.status == "unknown") & Run.cancel_requested_at.is_not(None),
             )).order_by(Run.id)
         ))
+    registry.cancel_warnings.keep_only(ids)
     for run_id in ids:
         try:
             _step(factory, registry, run_id)
