@@ -26,7 +26,7 @@ from pathlib import Path
 
 from nexus.adapters import claude_code_cli as cli
 from nexus.adapters import codex_git, codex_process, run_commit
-from nexus.adapters.base import Dispatched, RunInfo, WatchResult
+from nexus.adapters.base import STOPPED_MARKERS, Dispatched, RunInfo, StopUnconfirmed, WatchResult
 from nexus.adapters.claude_code_job import Job
 from nexus.adapters.registry import AdapterRegistry
 from nexus.adapters.run_commit_end import closing, commit_wins
@@ -141,7 +141,7 @@ class ClaudeCodeAdapter:
             del self._jobs[ref]
 
     def _stopped_marker(self, ref: str) -> Path:
-        return self.worktrees / ".stopped" / ref
+        return self.worktrees.parent / STOPPED_MARKERS / ref  # under the data dir
 
     def close(self) -> None:
         """At server shutdown: stop every process still running, and note it, so that a run
@@ -282,7 +282,7 @@ class ClaudeCodeAdapter:
             never_launched = run.external_ref is None and run.native_status != "dispatching"
             if never_launched or self._stopped_marker(run.ref).exists():
                 return
-            raise RuntimeError("processus inconnu depuis le redémarrage : arrêt non confirmé")
+            raise StopUnconfirmed(STOPPED_MARKERS)
         if not codex_process.kill_tree(job.process):
             raise RuntimeError("arrêt du processus non confirmé")
         commit_wins(job, self._settle)  # after a commit attempt, the commit wins (spec #186)

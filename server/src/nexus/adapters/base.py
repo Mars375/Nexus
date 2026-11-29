@@ -85,6 +85,20 @@ class RunAlreadyCommitted(Exception):
     §1.3). Raised only once the process tree is stopped."""
 
 
+# Where the Codex and Claude Code adapters note a confirmed stop, relative to NEXUS_DATA_DIR.
+STOPPED_MARKERS = "worktrees/.stopped"
+
+
+class StopUnconfirmed(RuntimeError):
+    """`cancel` after a restart: nothing is known of the process, so its stop cannot be
+    confirmed. It is confirmed by hand: a human stops the process, then creates the empty file
+    `<NEXUS_DATA_DIR>/<marker>/<run ref>`. `marker` is a fixed relative path, never user data."""
+
+    def __init__(self, marker: str) -> None:
+        super().__init__("processus inconnu depuis le redémarrage : arrêt non confirmé")
+        self.marker = marker
+
+
 class Adapter(Protocol):
     name: str  # origin of the events it publishes: matches ADAPTER_NAME (checked at registration)
     # Optional `agents: frozenset[str]` attribute: the agents this deployment serves, a subset of

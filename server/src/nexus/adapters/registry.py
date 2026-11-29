@@ -7,6 +7,7 @@ import threading
 
 from nexus.actors import EXECUTORS
 from nexus.adapters.base import ADAPTER_NAME, Adapter
+from nexus.adapters.cancel_warnings import CancelWarnings
 
 log = logging.getLogger("nexus.adapters")
 
@@ -18,6 +19,7 @@ class AdapterRegistry:
         self._adapters: dict[str, Adapter] = {}
         self.stopping = threading.Event()
         self.tick_lock = threading.Lock()
+        self.cancel_warnings = CancelWarnings()  # the supervisor's, used under `tick_lock`
 
     def register(self, executor: str, adapter: Adapter) -> None:
         if executor not in EXECUTORS:
