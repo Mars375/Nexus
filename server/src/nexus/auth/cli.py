@@ -128,7 +128,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = Settings.from_env()
     except ValueError:
-        # Fixed text: a `float()`/`int()` error would repeat the received value.
+        # Fixed text: the CLI stays generic, and never prints an exception that could carry a
+        # received value (the settings errors name only their variable, #208).
         return _error(
             "configuration invalide : vérifie les variables NEXUS_* (NEXUS_HOST une adresse de la "
             "boucle locale et au plus une adresse du tailnet, NEXUS_ALLOWED_HOSTS une liste de "
