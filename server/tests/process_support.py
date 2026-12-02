@@ -30,12 +30,14 @@ while time.monotonic() < end:
     time.sleep(0.05)
 '''
 
-# Launches the grandchild: detached from the console on Windows, still in the job; in the same
-# process group on POSIX (no setsid). `stdout=1`: the pipe of the run, inherited explicitly.
+# Launches the grandchild: off the parent's console on Windows (its own hidden console:
+# CREATE_NO_WINDOW, never DETACHED_PROCESS, for which Windows Terminal opens a window on
+# Loïc's desktop), in a new process group, still in the job; in the same process group on
+# POSIX (no setsid). `stdout=1`: the pipe of the run, inherited explicitly.
 LAUNCH = '''
 def launch_detached(spec):
     import subprocess, sys
-    flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0
+    flags = 0x08000000 | 0x00000200 if sys.platform == "win32" else 0
     subprocess.Popen([sys.executable, spec["script"], spec["beat"], spec["pid"]],
                      stdin=subprocess.DEVNULL, stdout=1, stderr=subprocess.DEVNULL,
                      creationflags=flags)
