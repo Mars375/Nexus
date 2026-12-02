@@ -108,6 +108,30 @@ def test_accents_and_case_fold(client):
     assert [h["conversation"] for h in hits(client, "ete")] == [ref]
 
 
+def test_a_decomposed_accent_keeps_the_prefix_search(client):
+    # Review of PR 4: `unicode61` keeps a combining accent inside its token.
+    ref = seed(client, bodies=["la réunion de lundi"])
+    for q in ("réu", "réu", "REU"):
+        assert [h["conversation"] for h in hits(client, q)] == [ref], q
+    assert build_match("réu") == '"réu"*'
+
+
+def test_a_snippet_window_ending_or_starting_on_a_mark_keeps_it_whole(client):
+    # Review of PR 4: `snippet()` cuts on token bounds, so its window can end inside a
+    # `[REDACTED]` mark (`[REDACTED…`) or start inside it (`REDACTED]`).
+    seed(client, bodies=["cible " + "a " * 22 + "[REDACTED] fin",
+                         "debut [REDACTED] " + "b " * 30 + "second"])
+    for q in ("cible", "second"):
+        snippet = hits(client, q)[0]["snippet"]
+        core = snippet.replace("\x02", "").replace("\x03", "")
+        assert balanced(snippet), q
+        for partial in re.finditer(r"\[?R?EDACTED\]?", core):
+            assert partial.group() == "[REDACTED]", (q, snippet)
+    assert cut_snippet("x [REDACTED…") == "x …"
+    assert cut_snippet("…REDACTED] y") == "…[REDACTED] y"
+    assert cut_snippet("x [\x02REDA…") == "x …"
+
+
 def test_source_filter_limits_and_order(client):
     a = seed(client, session="a", bodies=["pont pont pont", "pont"])
     b = seed(client, session="b", source="codex", bodies=["pont"])

@@ -15,6 +15,7 @@ back whole. The cut never splits a `[REDACTED]` mark, and the `\\x02`/`\\x03` hi
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,10 +28,14 @@ from nexus.db import AwareDateTime
 TERMS_MAX = 8
 SNIPPET_MAX = 300
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-_TOKEN = re.compile(r"[^\W_]+")
+_ALNUM = re.compile(r"[^\W_]")
+# A token as `unicode61` sees it: letters and digits with their combining marks (a decomposed
+# accent stays inside the token, which `remove_diacritics` folds).
+_TOKEN = re.compile(r"(?:[^\W_]|[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯])+")
 # A redaction mark, possibly with a highlight mark inside its brackets: cut whole or kept.
 _ATOM = re.compile("\\[\x02?REDACTED\x03?\\]")
 _OPEN, _CLOSE, _MORE = "\x02", "\x03", "…"
+_MARK = "[REDACTED]"
 _CONTEXT = 40  # characters kept before the first highlight when the snippet starts far from it
 
 _SQL = (
@@ -60,11 +65,12 @@ def build_match(q: str) -> str:
     terms = q.split()
     if len(terms) > TERMS_MAX:
         raise QueryRefused("query_too_many_terms", f"q : {TERMS_MAX} mots au plus")
-    kept = [term for term in terms if _TOKEN.search(term)]
+    kept = [term for term in terms if _ALNUM.search(term)]
     if not kept:
         raise QueryRefused("query_empty", "q : au moins un mot (lettre ou chiffre) attendu")
     phrases = ['"' + term.replace('"', '""') + '"' for term in kept]
-    if len(_TOKEN.findall(kept[-1])[-1]) >= 3:
+    last = _TOKEN.findall(kept[-1])[-1]
+    if sum(not unicodedata.combining(char) for char in last) >= 3:
         phrases[-1] += "*"
     return " AND ".join(phrases)
 
@@ -93,9 +99,28 @@ def _outside_atoms(snippet: str, index: int, *, to_start: bool) -> int:
     return index
 
 
+def _whole_marks(snippet: str) -> str:
+    """`snippet()` cuts on token bounds, not on the bounds of a redaction mark: a window that
+    ends on `REDACTED` gives `[REDACTED…`, one that starts on it gives `REDACTED]`. The first is
+    dropped, the second gets its bracket back, so no partial mark ever leaves."""
+    more = snippet.endswith(_MORE)
+    body = snippet[:-1] if more else snippet
+    bracket = body.rfind("[")
+    if bracket >= 0:
+        rest = body[bracket:].replace(_OPEN, "").replace(_CLOSE, "")
+        if len(rest) < len(_MARK) and _MARK.startswith(rest):
+            body, more = body[:bracket], True
+    lead = _MORE if body.startswith(_MORE) else ""
+    core = body[len(lead):]
+    stripped = core.lstrip(_OPEN + _CLOSE)
+    if stripped.startswith(_MARK[1:]):
+        core = core[:len(core) - len(stripped)] + "[" + stripped
+    return lead + core + (_MORE if more else "")
+
+
 def cut_snippet(snippet: str, limit: int = SNIPPET_MAX) -> str:
     """`snippet` balanced and at most `limit` characters, marks included."""
-    snippet = _balance(snippet)
+    snippet = _balance(_whole_marks(snippet))
     if len(snippet) <= limit:
         return snippet
     start, prefix = 0, ""
