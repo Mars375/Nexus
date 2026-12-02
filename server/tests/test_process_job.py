@@ -27,7 +27,7 @@ if scenario.get("detach"):
 if scenario.get("breakaway"):
     try:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
-                                 creationflags=0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+                                 creationflags=0x01000000 | 0x08000000)  # BREAKAWAY, NO_WINDOW
         outcome = "started %d" % child.pid
     except OSError as exc:
         outcome = "winerror %s" % getattr(exc, "winerror", None)
