@@ -80,11 +80,16 @@ def closing_lost(client, s: Setup) -> tuple[str, object]:
     made when there was a change), the run is still open."""
     task = make_task(client)
     assert dispatch(client, task, **s.fields).status_code == 201
-    tick(client)  # launches
     adapter = client.app.state.adapters.get(s.executor)
+    # The launching tick also watches the run: a fake that ends at once would be closed there,
+    # before its closing event can be made to fail (#223). The end is judged on the next tick.
+    settle = adapter._settle
+    adapter._settle = lambda job: None
+    tick(client)  # launches
     adapter.join("nx-run-1", 20)
     job = adapter._job("nx-run-1")
     fail_closing_once(job)
+    adapter._settle = settle
     tick(client)  # the end is judged, `commit_run` called, its event lost (logged by type)
     assert job.commit_attempted and not job.settled
     assert client.get("/api/runs/nx-run-1").json()["status"] in ("dispatched", "running")
