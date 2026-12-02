@@ -70,6 +70,7 @@ class CursorWrite:
     head_sha256: str
     covered_since: datetime
     state: str
+    session_external_id: str | None = None  # Codex only: the id of its `session_meta`
 
 
 @dataclass

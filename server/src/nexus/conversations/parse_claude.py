@@ -9,17 +9,14 @@ Every kept text goes through `masking` before it leaves this module. Reasons are
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from nexus.clock import TZ
-from nexus.conversations import masking
+from nexus.conversations import lines, masking
 from nexus.conversations.masking import ParsedMessage
 
-BOM = b"\xef\xbb\xbf"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Lines Claude Code writes itself (API errors, "No response requested"): not model answers.
 SYNTHETIC = "<synthetic>"
@@ -48,20 +45,6 @@ def _bad(reason: str) -> ClaudeLine:
 
 def _skipped(reason: str) -> ClaudeLine:
     return ClaudeLine("skipped", reason)
-
-
-def _instant(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        at = datetime.fromisoformat(value)
-        if at.tzinfo is None:
-            return None
-        utc = at.astimezone(UTC)
-        utc.astimezone(TZ)  # read back in Paris time: year 1 or 9999 would overflow there
-    except (ValueError, OverflowError):
-        return None
-    return utc
 
 
 def _texts(blocks: list) -> str:
@@ -98,19 +81,10 @@ def _assistant_text(content: object) -> str | ClaudeLine:
 
 
 def _decode(data: bytes, at_file_start: bool) -> dict | ClaudeLine:
-    if at_file_start and data.startswith(BOM):
-        data = data[len(BOM):]
-    try:
-        raw = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return _bad("utf8")
-    if not raw.strip():
+    line = lines.decode(data, at_file_start)
+    if line is None:
         return IGNORED
-    try:
-        line = json.loads(raw)
-    except (ValueError, RecursionError):  # a deep nesting fits in 1 MiB
-        return _bad("json")
-    return line if isinstance(line, dict) else _bad("not_object")
+    return _bad(line) if isinstance(line, str) else line
 
 
 def parse_line(data: bytes, *, at_file_start: bool, stem: str,
@@ -132,7 +106,8 @@ def parse_line(data: bytes, *, at_file_start: bool, stem: str,
         return _skipped("sidechain")
     if line.get("isMeta") is True:
         return _skipped("meta")
-    line_id, at, message = line.get("uuid"), _instant(line.get("timestamp")), line.get("message")
+    line_id, message = line.get("uuid"), line.get("message")
+    at = lines.instant(line.get("timestamp"))
     if not (isinstance(line_id, str) and _UUID.fullmatch(line_id)) or at is None:
         return _bad("field")
     if not isinstance(message, dict) or message.get("role") != kind:

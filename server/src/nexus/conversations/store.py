@@ -39,6 +39,7 @@ def _upsert_cursor(session: Session, source: str, cursor: CursorWrite, now: date
         "file_id": cursor.file_id, "size": cursor.size, "mtime_ns": cursor.mtime_ns,
         "byte_offset": cursor.byte_offset, "head_sha256": cursor.head_sha256,
         "covered_since": cursor.covered_since, "state": cursor.state, "updated_at": now,
+        "session_external_id": cursor.session_external_id,
     }
     stmt = insert(ConversationCursor).values(source=source, path_key=cursor.path_key, **values)
     session.execute(stmt.on_conflict_do_update(
@@ -88,6 +89,13 @@ def write_batch(factory: sessionmaker[Session], *, source: str, external_id: str
             # No conversation can hold this title yet: read the file again from 0 once it
             # changes, so the title is not lost when the first message arrives.
             cursor = replace(cursor, byte_offset=0)
+        _upsert_cursor(session, source, cursor, now)
+
+
+def write_cursor(factory: sessionmaker[Session], *, source: str, cursor: CursorWrite,
+                 now: datetime) -> None:
+    """The cursor alone, for a file judged without any session (Codex `no_session_meta`)."""
+    with factory.begin() as session:
         _upsert_cursor(session, source, cursor, now)
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
 LINE_MAX = 1 << 20
@@ -36,8 +37,16 @@ class Tail:
 
 
 def read_tail(fd: int, *, start: int, end: int, budget: int, skipping: bool) -> Tail:
-    line_max = LINE_MAX  # read at call time: tests lower it
     os.lseek(fd, start, os.SEEK_SET)
+    return scan_lines(lambda n: os.read(fd, n), start=start, end=end, budget=budget,
+                      skipping=skipping)
+
+
+def scan_lines(source: Callable[[int], bytes], *, start: int, end: int, budget: int,
+               skipping: bool) -> Tail:
+    """The line cutting of `read_tail` on any byte stream already at `start`; `source(n)` gives
+    at most `n` bytes, and `b""` at the end of the stream."""
+    line_max = LINE_MAX  # read at call time: tests lower it
     pos = offset = buf_start = start
     buf = bytearray()
     lines: list[Line] = []
@@ -49,8 +58,8 @@ def read_tail(fd: int, *, start: int, end: int, budget: int, skipping: bool) -> 
             break
         if read >= budget:
             break
-        chunk = os.read(fd, min(CHUNK, end - pos, budget - read))
-        if not chunk:  # the file shrank after its lstat
+        chunk = source(min(CHUNK, end - pos, budget - read))
+        if not chunk:  # the file shrank after its lstat, or the stream ended
             at_end = True
             break
         read += len(chunk)

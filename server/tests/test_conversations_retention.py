@@ -133,18 +133,20 @@ def test_a_set_but_refused_source_is_never_purged(db, root):
     assert count(db) == 4 and count(db, "conversation_cursors") == 1
 
 
-def test_codex_settings_are_ignored_neither_read_nor_purged(db, tmp_path):
-    codex = tmp_path / ".codex" / "sessions"
-    (codex / "2026" / "11" / "27").mkdir(parents=True)
+def test_hermes_settings_are_ignored_neither_read_nor_purged(db, tmp_path):
+    hermes = tmp_path / ".hermes" / "state.db"
+    hermes.parent.mkdir(parents=True)
+    hermes.write_bytes(b"")
     with db.engine.begin() as conn:
         conn.exec_driver_sql(
             "INSERT INTO conversations (source, external_id, message_count, measured_at) "
-            "VALUES ('codex', 's', 0, ?)", (NOW.isoformat(),))
+            "VALUES ('hermes', 's', 0, ?)", (NOW.isoformat(),))
 
     with recording() as events:
-        conversations(db, conv_codex_root=codex).tick(NOW)
+        conversations(db, conv_hermes_db=hermes).tick(NOW)
+        conversations(db).tick(NOW + timedelta(days=2))  # Hermes unset: still not purged
 
-    assert not under(events, codex)
+    assert not under(events, hermes.parent)
     assert count(db, "conversations") == 1
 
 
@@ -355,23 +357,23 @@ def test_a_purge_stopped_after_its_first_deletion_has_moved_covered_since(db, ro
     assert count(db) == 601
 
 
-def test_a_purge_leaves_codex_rows_alone_until_their_reader_lands(db):
+def test_a_purge_leaves_hermes_rows_alone_until_their_reader_lands(db):
     old = (NOW - timedelta(days=40)).isoformat()
     with db.engine.begin() as conn:
         conn.exec_driver_sql(
             "INSERT INTO conversations (source, external_id, message_count, missing_since, "
-            "measured_at) VALUES ('codex', 's', 1, ?, ?)", (old, old))
+            "measured_at) VALUES ('hermes', 's', 1, ?, ?)", (old, old))
         conn.exec_driver_sql(
             "INSERT INTO conversation_messages (conversation_id, external_id, role, author, at, "
             "body, truncated, redacted) VALUES (1, 'm', 'user', 'loic', ?, 'ancien', 0, 0)",
             (old,))
         conn.exec_driver_sql(
             "INSERT INTO conversation_cursors (source, path_key, byte_offset, covered_since, "
-            "state, updated_at) VALUES ('codex', 'k', 0, ?, 'ok', ?)", (old, old))
+            "state, updated_at) VALUES ('hermes', 'k', 0, ?, 'ok', ?)", (old, old))
     tables = ("conversations", "conversation_messages", "conversation_cursors")
     before = [db.rows(f"SELECT * FROM {table}") for table in tables]
     state = conversations(db).state
-    state.listed["codex"] = frozenset()  # a listing that would name no Codex file
+    state.listed["hermes"] = frozenset()  # a listing that would name no Hermes row
 
     result = retention.purge(db.factory, now=NOW, retention_days=31, disabled=frozenset(),
                              state=state, stopping=threading.Event())

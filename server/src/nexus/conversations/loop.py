@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from nexus.clock import now as clock_now
 from nexus.config import Settings
-from nexus.conversations import ingest, retention
+from nexus.conversations import ingest, ingest_codex, retention
 from nexus.conversations.cursor_rules import Policy
 from nexus.conversations.state import ProcessState
 
@@ -34,9 +34,13 @@ class Conversations:
 
     @property
     def disabled(self) -> frozenset[str]:
-        # PR 2 reads Claude Code only: Codex and Hermes settings are ignored, neither read nor
-        # purged, until their readers land (PR 3, PR 6).
-        return frozenset() if self.settings.conv_claude_root else frozenset({"claude-code"})
+        # A source with a reader is disabled when its setting is empty (set but refused is not
+        # disabled: nothing is purged). Hermes settings are ignored, neither read nor purged,
+        # until its reader lands (PR 6).
+        settings = self.settings
+        roots = {ingest.SOURCE: settings.conv_claude_root,
+                 ingest_codex.SOURCE: settings.conv_codex_root}
+        return frozenset(source for source, root in roots.items() if not root)
 
     def tick(self, now: datetime | None = None) -> None:
         with self._lock:
@@ -57,6 +61,13 @@ class Conversations:
                                retention_days=settings.conv_retention_days)
             state.status[ingest.SOURCE] = ingest.claude_pass(
                 self.factory, settings.conv_claude_root, policy, stopping=self.stopping,
+                state=state, now=now)
+        if settings.conv_codex_root is not None and not self.stopping.is_set():
+            policy = Policy.at(now, since_days=settings.conv_since_days,
+                               retention_days=settings.conv_retention_days,
+                               quiet_seconds=ingest_codex.QUIET_SECONDS)
+            state.status[ingest_codex.SOURCE] = ingest_codex.codex_pass(
+                self.factory, settings.conv_codex_root, policy, stopping=self.stopping,
                 state=state, now=now)
         result = None
         if retention.purge_due(state, now) and not self.stopping.is_set():

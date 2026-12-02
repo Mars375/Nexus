@@ -30,9 +30,9 @@ PURGE_EVERY = timedelta(hours=24)
 BATCH = 500
 CHECKPOINT_TIMEOUT = 0.25  # seconds: a reader must not hold the checkpoint (and writers) for 5 s
 CODES = frozenset({"db_busy", "db_error", "stopping"})
-# The sources with a reader: only their rows go by absence and by retention. Codex and Hermes
-# rows are neither read nor purged until their readers land (PR 3, PR 6).
-READ_SOURCES = ("claude-code",)
+# The sources with a reader: only their rows go by absence and by retention. Hermes rows are
+# neither read nor purged until its reader lands (PR 6).
+READ_SOURCES = ("claude-code", "codex")
 _REBUILD = "INSERT INTO conversation_fts(conversation_fts) VALUES('rebuild')"
 _RECOUNT = text(
     "UPDATE conversations SET "
