@@ -27,6 +27,8 @@
 | Sensible | mails, conversations (chats, sessions), identités, finances | local, accès restreint, minimisation, jamais exporté |
 | Secret | tokens, clés, mots de passe | jamais stocké — coffre uniquement |
 
+**Index des conversations (ADR-025).** Les sessions de Claude Code et de Codex copiées dans `nexus.db` sont **sensibles** : texte masqué à l'ingestion, lisible par les **humains seuls** (`/api/conversations…` et `/api/conversation-sources` : 403 `human_only` pour tout agent, contrôlé avant toute validation et toute lecture), jamais émis sur le WebSocket, jamais dans une sauvegarde. Chaque réponse réussie de ces routes porte `Cache-Control: no-store` (les erreurs ne portent que des mots fixes), pour qu'aucun corps de message ne survive à la purge dans le cache du navigateur ou de la WebView. Aucune réponse ni aucun journal ne recopie une valeur reçue (`q`, curseur, référence, dossier) ; une erreur de la base donne un code fixe (503 `index_busy` avec `Retry-After: 1`, ou 500 `index_error`) et une ligne de journal à mots fixes, sans SQL ni paramètre. Aucun chemin n'est renvoyé, ni racine ni fichier : seul `workspace`, le dossier de travail masqué de la session, l'est.
+
 ## 3. Matrice de permissions (cible ; la partie appliquée par #16 est détaillée plus bas)
 
 | Acteur \ Action | Lire | Commenter | Créer tâche | Assigner | Exécuter | Publier/Envoyer | Supprimer |
@@ -36,6 +38,8 @@
 | Mnēma / Aether | ✓ | ✓ | ✓ | ✓ | ✓ (leur nœud) | sur validation | ✗ |
 | Artémis | ✓ (son périmètre) | ✓ | ✓ | ✓ | ✓ (usine) | sur validation | ✗ |
 | Claude / Codex / Orca / Hermes | ✓ | ✓ | ✓ | — | ✓ (tâches confiées) | sur validation | ✗ |
+
+- **Conversations** (ADR-025 D11) : la colonne « Lire » ne vaut pas pour les agents sur l'index des conversations (`/api/conversations…`, `/api/conversation-sources`) ; seuls les humains le lisent.
 
 - **Suppression** : jamais par un agent. Seul Loïc supprime — ou un script explicitement validé par lui.
 - **Exécution** : chaque agent exécute dans son périmètre de nœud et ses permissions locales existantes (inchangées par Nexus).
@@ -71,10 +75,11 @@
 
 | Action | Humain | Agent de nœud | Exécutant | Refus |
 |---|---|---|---|---|
-| Lire (tous les `GET /api/…` sauf health et la documentation OpenAPI), commenter, joindre une preuve (`POST …/evidence`, sur tout statut : ajout seul), lier ou délier une dépendance, changer de statut sauf `dropped` | ✓ | ✓ | ✓ | aucun refus de droit : 401 seulement, sans jeton valide (la règle d'état, 409 `task_done` pour lier, délier ou changer le statut d'une tâche `done`, relève d'ADR-022 et de DATA-MODEL §3) |
+| Lire (tous les `GET /api/…` sauf health, la documentation OpenAPI et les conversations), commenter, joindre une preuve (`POST …/evidence`, sur tout statut : ajout seul), lier ou délier une dépendance, changer de statut sauf `dropped` | ✓ | ✓ | ✓ | aucun refus de droit : 401 seulement, sans jeton valide (la règle d'état, 409 `task_done` pour lier, délier ou changer le statut d'une tâche `done`, relève d'ADR-022 et de DATA-MODEL §3) |
 | `POST /api/tasks` : `lead_agent`, `collaborators` | libres | libres | `lead_agent` ∈ {soi, vide}, `collaborators` ⊆ {soi} | 403 `assign_forbidden` |
 | `PATCH /api/tasks/<ref>` : `lead_agent`, `collaborators` | libres | libres | seulement ce qui **change** : vers soi, vers un humain ou à personne (`lead_agent`) ; ajouter soi ou un humain (`collaborators`) | 403 `assign_forbidden` |
 | `POST …/status` vers `dropped` | ✓ | ✗ | ✗ | 403 `human_only` |
+| Lire les conversations (`GET /api/conversations…`, `GET /api/conversation-sources`, ADR-025 D11) | ✓ | ✗ | ✗ | 403 `human_only`, avant toute validation (422) et toute recherche de la conversation (404) |
 | `POST /api/events` | `actor` = acteur du jeton | idem | idem | 403 `actor_mismatch` |
 | effet `claimed` | l'émetteur devient agent principal | idem | idem (il ne désigne que lui-même) | — |
 | effet `handoff` | appliqué vers n'importe qui (sauf vers soi-même : 409 `handoff_to_self`, pour tout acteur) | idem | appliqué vers un humain, ou vers l'agent principal actuel quand c'est un autre acteur (seule la prochaine action change ; déjà agent principal, l'exécutant passe par `PATCH`) ; vers un autre agent : événement enregistré, effet non appliqué (`applied: false` + raison) | pas d'erreur de droit (409 `handoff_to_self` vers soi-même) |

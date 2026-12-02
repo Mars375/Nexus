@@ -125,3 +125,21 @@ def test_a_non_list_collaborators_after_is_a_rule_violation_not_a_type_error(bad
             "codex", lead_before=None, lead_after=None,
             collaborators_before=[], collaborators_after=bad,
         )
+
+
+@pytest.mark.parametrize("actor", sorted(HUMANS))
+def test_humans_read_the_conversations(actor):
+    permissions.check_conversations(actor)
+
+
+@pytest.mark.parametrize("actor", sorted(ACTORS - HUMANS))
+def test_no_agent_reads_the_conversations(actor):
+    with pytest.raises(Forbidden) as refused:
+        permissions.check_conversations(actor)
+    assert refused.value.code == "human_only"
+    assert "humains" in refused.value.message
+
+
+def test_an_unknown_actor_does_not_read_the_conversations():
+    with pytest.raises(Forbidden):
+        permissions.check_conversations("mallory")

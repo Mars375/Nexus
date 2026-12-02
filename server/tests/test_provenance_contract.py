@@ -4,12 +4,24 @@ Le test parcourt les routes déclarées : une nouvelle route est vérifiée sans
 l'ajouter ici, et un paramètre de chemin inconnu fait échouer le test au lieu d'être ignoré.
 """
 
+import sys
 from datetime import datetime
 
 import pytest
+from conversations_api_support import enabled_settings
+from conversations_api_support import seed as seed_conversation
 from runs_support import dispatch, register
 
 AT = "2026-09-29T09:05:00+02:00"
+# Query parameters a route requires; `q` must match a seeded message (an empty `hits` list would
+# leave nothing to check).
+QUERY = {"/api/conversations/search": {"q": "pont"}}
+
+
+@pytest.fixture
+def settings(tmp_path):
+    # Both conversation readers set: without them the API hides every seeded conversation (O3).
+    return enabled_settings(tmp_path)
 
 
 def fill_path(path: str, values: dict[str, str]) -> str:
@@ -86,8 +98,10 @@ def seed(client) -> dict[str, str]:
     register(client)
     res = dispatch(client, task)
     assert res.status_code == 201, f"POST /api/tasks/{{task}}/runs → {res.status_code} {res.text}"
+    run = res.json()["id"]
+    conversation = seed_conversation(client, bodies=["Pont levis", "pont suspendu"])
     return {"task_ref": task, "event_ref": event, "approval_ref": approval,
-            "run_ref": res.json()["id"]}
+            "run_ref": run, "conv_ref": conversation}
 
 
 def api_get_routes(app) -> list[str]:
@@ -100,12 +114,26 @@ def api_get_routes(app) -> list[str]:
     )
 
 
+def required_query(app, path: str) -> dict[str, str]:
+    """The test values of the query parameters `path` requires; fails loudly on a missing one."""
+    params = app.openapi()["paths"][path]["get"].get("parameters", [])
+    required = [p["name"] for p in params if p.get("in") == "query" and p.get("required")]
+    values = QUERY.get(path, {})
+    missing = [name for name in required if name not in values]
+    if missing:
+        raise AssertionError(
+            f"paramètre de requête obligatoire sans valeur de test : {missing} dans {path} — "
+            "ajoute sa valeur à QUERY dans test_provenance_contract.py"
+        )
+    return values
+
+
 def test_every_api_get_route_returns_entities_with_provenance(client):
     values = seed(client)
     routes = api_get_routes(client.app)
     assert routes, "aucune route GET /api/ trouvée"
     for path in routes:
-        res = client.get(fill_path(path, values))
+        res = client.get(fill_path(path, values), params=required_query(client.app, path))
         assert res.status_code == 200, f"{path} → {res.status_code} {res.text}"
         found = entities(res.json())
         if isinstance(res.json(), list):
@@ -121,6 +149,14 @@ def test_the_walker_sees_every_router(client):
     assert "/api/tasks/{task_ref}/history" in routes, "routeur tasks.history oublié"
     assert "/api/events/{event_ref}" in routes, "routeur events oublié"
     assert "/api/approvals/{approval_ref}" in routes, "routeur approvals oublié"
+    assert "/api/conversations" in routes, "routeur conversations oublié"
+    assert "/api/conversation-sources" in routes, "routeur conversation-sources oublié"
+
+
+def test_a_required_query_parameter_without_a_value_fails_loudly(client, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "QUERY", {})
+    with pytest.raises(AssertionError, match="QUERY"):
+        required_query(client.app, "/api/conversations/search")
 
 
 def test_the_checker_catches_a_missing_measured_at():

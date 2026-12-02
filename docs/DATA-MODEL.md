@@ -126,7 +126,7 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 | `external_id` | id de session à la source, unique avec `source` |
 | `channel` | Hermes : la `source` de la session (`cli`) ; sinon nul |
 | `title`, `workspace`, `git_branch` | texte **déjà masqué**, puis coupé (200, 500 et 200 caractères au plus) ; nul si absent |
-| `started_at`, `last_message_at` | instants, nuls si inconnus |
+| `started_at`, `last_message_at` | instants, nuls si inconnus ; l'ingestion n'en laisse jamais un nul (une conversation naît avec son premier message), et la liste de l'API ne montre pas une conversation sans `last_message_at` (lisible par sa référence) |
 | `message_count` | tenu à jour par l'ingestion |
 | `missing_since` | nul tant que la session existe à la source |
 | `measured_at` | dernière lecture réussie |
