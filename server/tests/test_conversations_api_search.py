@@ -130,6 +130,18 @@ def test_a_snippet_window_ending_or_starting_on_a_mark_keeps_it_whole(client):
     assert cut_snippet("x [REDACTED…") == "x …"
     assert cut_snippet("…REDACTED] y") == "…[REDACTED] y"
     assert cut_snippet("x [\x02REDA…") == "x …"
+    # Second review: a highlighted `REDACTED` that opens the window.
+    assert cut_snippet("…\x02REDACTED\x03] y") == "…[\x02REDACTED\x03] y"
+    assert cut_snippet("\x02REDACTED\x03] y") == "[\x02REDACTED\x03] y"
+
+
+def test_a_highlighted_mark_that_opens_the_window_keeps_its_bracket(client):
+    seed(client, bodies=["a " * 30 + "[REDACTED] " + "b " * 22 + "cible " + "c " * 30])
+    snippet = hits(client, "REDACTED cible")[0]["snippet"]
+    core = snippet.replace("\x02", "").replace("\x03", "")
+    assert balanced(snippet) and "REDACTED" in core
+    for partial in re.finditer(r"\[?R?EDACTED\]?", core):
+        assert partial.group() == "[REDACTED]", snippet
 
 
 def test_source_filter_limits_and_order(client):

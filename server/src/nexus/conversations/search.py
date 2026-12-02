@@ -36,6 +36,8 @@ _TOKEN = re.compile(r"(?:[^\W_]|[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯])+")
 _ATOM = re.compile("\\[\x02?REDACTED\x03?\\]")
 _OPEN, _CLOSE, _MORE = "\x02", "\x03", "…"
 _MARK = "[REDACTED]"
+# The end of a mark that opens a snippet window, `REDACTED` highlighted or not.
+_LEAD_MARK = re.compile("\x02?REDACTED\x03?\\]")
 _CONTEXT = 40  # characters kept before the first highlight when the snippet starts far from it
 
 _SQL = (
@@ -112,9 +114,8 @@ def _whole_marks(snippet: str) -> str:
             body, more = body[:bracket], True
     lead = _MORE if body.startswith(_MORE) else ""
     core = body[len(lead):]
-    stripped = core.lstrip(_OPEN + _CLOSE)
-    if stripped.startswith(_MARK[1:]):
-        core = core[:len(core) - len(stripped)] + "[" + stripped
+    if _LEAD_MARK.match(core):  # highlighted or not: `[` goes first, as `_ATOM` expects
+        core = "[" + core
     return lead + core + (_MORE if more else "")
 
 
