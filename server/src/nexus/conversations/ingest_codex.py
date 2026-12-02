@@ -111,14 +111,15 @@ def _file(run: _Pass, candidate: paths.Candidate, cursor: ConversationCursor | N
     session = _session_of(run, zt, read_plan.start)
     if read_plan.start > 0 and (session is None or cursor is None
                                 or session.session_id != cursor.session_external_id):
-        # Another session behind the same identity: read again from 0, under its own id.
+        # Another session behind the same identity: read again from 0, under its own id, at
+        # the next pass. Rereading here could find this pass's budget spent and leave the
+        # cursor where it was, so every pass would burn its budget on the same resume.
         run.status.codes["session_changed"] += 1
-        opened = _open(run, candidate, cursor, Plan("read",
-                                                    covered_since=run.policy.retention_start))
-        if opened is None:
-            return
-        zt, head, read_plan = opened
-        session = _session_of(run, zt, 0)
+        run.status.state = "partial"
+        _write_cursor(run, CursorWrite(
+            candidate.path_key, candidate.file_id, candidate.size, candidate.mtime_ns, 0, head,
+            run.policy.retention_start, "partial", None))
+        return
     tail = zt.tail
     if zt.error:
         run.status.codes["zstd_error"] += 1

@@ -154,9 +154,39 @@ def test_a_resume_whose_line_zero_names_another_session_reads_again_from_zero(db
 
     status = run(db, root, now=NOW + timedelta(minutes=1))
 
-    assert status.codes["session_changed"] == 1 and status.reads_from_zero == 1
+    # The cursor goes back to 0 at once; the next pass reads from 0 with its own budget.
+    assert status.codes["session_changed"] == 1 and status.state == "partial"
+    assert cursors(db) == [("partial", 0, None)]
+    status = run(db, root, now=NOW + timedelta(minutes=2))
+    assert status.reads_from_zero == 1 and status.codes["session_changed"] == 0
     assert cursors(db)[0][2] == session
     assert db.rows("SELECT external_id FROM conversations") == [(session,)]
+
+
+def test_a_session_change_found_with_the_budget_spent_still_rewinds_the_cursor(db, root):
+    # Review of PR 3: rereading from 0 in the same pass, with the budget the resume spent,
+    # left the cursor where it was, so every pass burnt its budget on the same resume.
+    session = new_session()
+    write_rollout(root, [session_meta(session), *exchange(2600, body="mot " * 600)],
+                  session=session)
+    run(db, root)  # 2000 messages: about 1.5 MiB are left after the cursor
+    assert cursors(db)[0][0] == "partial" and cursors(db)[0][1] > 0
+    with db.engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE conversation_cursors SET session_external_id = ?",
+                             (new_session(),))
+
+    # The resume read alone spends the whole budget of this pass.
+    status = run(db, root, now=NOW + timedelta(minutes=1), read_budget=1 << 20)
+
+    assert status.codes["session_changed"] == 1
+    assert cursors(db) == [("partial", 0, None)]
+    later = NOW + timedelta(minutes=2)
+    for step in range(200):
+        status = run(db, root, now=later + timedelta(minutes=step))
+        if cursors(db)[0][0] == "ok":
+            break
+    assert cursors(db)[0][0] == "ok" and cursors(db)[0][2] == session
+    assert status.codes["session_changed"] == 0
 
 
 def test_a_resume_of_the_same_session_keeps_its_workspace(db, root):

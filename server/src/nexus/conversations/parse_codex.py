@@ -75,15 +75,17 @@ def _texts(role: str, content: list) -> tuple[list[str], list[bool]]:
 
 
 def _text(parts: list[str], injected: list[bool]) -> tuple[str, int]:
-    """The kept blocks joined, and the joins judged. Each boundary between an injected block
-    and an adjacent kept one is judged as a join: a secret split across it would leave the
-    kept part of it unmasked once the injected block is dropped, so the whole message is
-    masked then (over-masking, as `join_blocks` does)."""
+    """The kept blocks joined, and the joins judged. When a block was dropped, every join of
+    the raw blocks is judged first by `join_blocks` itself (glued context on both sides, its
+    join cap): a secret split across an injected block and one or more kept blocks would
+    leave its kept part unmasked once the injected block is gone, so the whole message is
+    masked then (over-masking, as `join_blocks` does). The kept blocks are then joined, which
+    judges the joins their removal creates."""
     kept = [part for part, dropped in zip(parts, injected, strict=True) if not dropped]
-    edges = [(parts[k], parts[k + 1]) for k in range(len(parts) - 1)
-             if injected[k] != injected[k + 1]]
-    joins = len(kept) - 1 + len(edges)
-    if any(masking.crosses_join(left, right) for left, right in edges):
+    if len(kept) == len(parts):
+        return masking.join_blocks(kept), len(kept) - 1
+    joins = len(parts) - 1 + len(kept) - 1
+    if masking.join_blocks(parts).masked:
         return masking.masked_whole(), joins
     return masking.join_blocks(kept), joins
 

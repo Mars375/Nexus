@@ -89,14 +89,6 @@ def _masked_whole() -> Joined:
     return joined
 
 
-def crosses_join(left: str, right: str) -> bool:
-    """Whether a secret (or its label) may span the boundary between the block `left` and the
-    block `right` that follows it, judged on the same bounded context as one join of
-    `join_blocks` (the end of `left`, the start of `right`). For a boundary `join_blocks` does
-    not see: a block dropped before the join (Codex injected blocks)."""
-    return _crosses(left[-_LEFT_MAX:], right[:_RIGHT_MAX])
-
-
 def masked_whole() -> Joined:
     """The text of a message masked whole, reported as redacted (as `join_blocks` does when a
     secret spans a join)."""
