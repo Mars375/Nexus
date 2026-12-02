@@ -19,16 +19,21 @@ from nexus.conversations.paths import Candidate
 class Policy:
     window_start: datetime  # now - NEXUS_CONV_SINCE_DAYS
     retention_start: datetime  # now - NEXUS_CONV_RETENTION_DAYS
+    # A file modified after this instant is not read yet (Codex only; None: no quiet period).
+    quiet_before: datetime | None = None
 
     @classmethod
-    def at(cls, now: datetime, *, since_days: int, retention_days: int) -> Policy:
+    def at(cls, now: datetime, *, since_days: int, retention_days: int,
+           quiet_seconds: int | None = None) -> Policy:
         now = now.astimezone(UTC)  # elapsed time, never wall-clock time across a DST change
-        return cls(now - timedelta(days=since_days), now - timedelta(days=retention_days))
+        quiet = None if quiet_seconds is None else now - timedelta(seconds=quiet_seconds)
+        return cls(now - timedelta(days=since_days), now - timedelta(days=retention_days),
+                   quiet)
 
 
 @dataclass(frozen=True)
 class Plan:
-    action: Literal["skip", "mark_old", "read"]
+    action: Literal["skip", "mark_old", "read", "wait"]
     start: int = 0
     skipping: bool = False
     covered_since: datetime | None = None
@@ -37,6 +42,7 @@ class Plan:
 
 SKIP = Plan("skip")
 MARK_OLD = Plan("mark_old")
+WAIT = Plan("wait")
 
 
 def mtime_of(candidate: Candidate) -> datetime:
@@ -68,4 +74,31 @@ def plan(cursor: ConversationCursor | None, candidate: Candidate, policy: Policy
     if state == "unreadable":  # judged again once it changes
         return from_zero
     return Plan("read", start=cursor.byte_offset, skipping=state == "skipping",
+                covered_since=covered, check_head=True)
+
+
+def plan_zst(cursor: ConversationCursor | None, candidate: Candidate, policy: Policy) -> Plan:
+    """The rules of a `.jsonl.zst` (plan PR 3 §2.4). `byte_offset` counts decompressed bytes and
+    `size` compressed ones: they are never compared. A changed file is read again from 0 (a
+    stream has no append rule to trust), and no read starts before the quiet period is over."""
+    decided = _plan_zst(cursor, candidate, policy)
+    quiet = policy.quiet_before
+    if decided.action == "read" and quiet is not None \
+            and mtime_of(candidate) > quiet.astimezone(UTC):
+        return WAIT  # a future mtime waits too
+    return decided
+
+
+def _plan_zst(cursor: ConversationCursor | None, candidate: Candidate, policy: Policy) -> Plan:
+    from_zero = Plan("read", covered_since=policy.retention_start)
+    if cursor is None or cursor.state == "skipped_old":
+        return MARK_OLD if mtime_of(candidate) < policy.window_start else from_zero
+    covered = cursor.covered_since
+    if covered is None or covered.astimezone(UTC) > policy.retention_start.astimezone(UTC):
+        return from_zero
+    if not unchanged(cursor, candidate):
+        return from_zero
+    if cursor.state in ("ok", "too_large", "unreadable"):
+        return SKIP
+    return Plan("read", start=cursor.byte_offset, skipping=cursor.state == "skipping",
                 covered_since=covered, check_head=True)

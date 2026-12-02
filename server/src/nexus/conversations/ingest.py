@@ -2,39 +2,33 @@
 
 The root is checked again at each pass (decision M4 of the PR 1), the files are taken most
 recent first under a budget of 8 MiB read and 2 000 messages written per pass, and each file is
-opened, read and closed before its lines are parsed and masked (plan A1). Logs carry fixed codes
-and counts only: never a path, a slug, a session id, a content, `str(exc)` nor a traceback.
+opened, read and closed before its lines are parsed and masked (plan A1). The pass itself is
+the shared driver of `passes`. Logs carry fixed codes and counts only: never a path, a slug, a
+session id, a content, `str(exc)` nor a traceback.
 """
 
 from __future__ import annotations
 
 import hashlib
-import logging
 import threading
-from collections import Counter
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from nexus.conversations import jsonl_tail, paths, store
-from nexus.conversations.cursor_rules import Plan, Policy, plan, unchanged
+from nexus.conversations import paths
+from nexus.conversations.cursor_rules import Plan, Policy, plan
 from nexus.conversations.jsonl_tail import HEAD_BYTES, Tail, head_bytes, read_tail
-from nexus.conversations.masking import ParsedMessage
 from nexus.conversations.models import ConversationCursor
 from nexus.conversations.parse_claude import parse_line
+from nexus.conversations.passes import _Pass, _Stop, run_pass
 from nexus.conversations.state import CursorWrite, ProcessState, SessionMeta, SourceStatus
-
-log = logging.getLogger("nexus.conversations")
 
 SOURCE = "claude-code"
 READ_BUDGET = 8 << 20
 MESSAGE_BUDGET = 2000
 BATCH = 500
 STOP_CHECK_LINES = 200
-DEGRADED_MIN_LINES = 20  # plan A11: below this, half of the lines bad says nothing
 # Every fixed code a pass can count (the codes of `paths` come on top).
 LINE_CODES = frozenset({
     "utf8", "json", "not_object", "field", "sidechain", "meta", "origin", "tool_result",
@@ -42,42 +36,6 @@ LINE_CODES = frozenset({
 })
 CODES = LINE_CODES | {"foreign_session", "substituted", "file_unreadable", "db_busy",
                       "db_error"}
-INCOMPLETE = ("level_dir_unreadable", "file_unreadable")
-
-
-class _Stop(Exception):
-    """The pass stops for this source; `code` says why."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-def _transient(exc: Exception) -> bool:
-    text = str(getattr(exc, "orig", exc)).lower()
-    return isinstance(exc, OperationalError) and ("locked" in text or "busy" in text)
-
-
-@dataclass
-class _Pass:
-    factory: sessionmaker[Session]
-    policy: Policy
-    stopping: threading.Event
-    now: datetime
-    read_left: int
-    messages_left: int
-    status: SourceStatus = field(default_factory=SourceStatus)
-    bad: int = 0
-
-    def write(self, external_id: str, meta: SessionMeta | None, messages: list[ParsedMessage],
-              cursor: CursorWrite) -> None:
-        try:
-            store.write_batch(self.factory, source=SOURCE, external_id=external_id,
-                              session_meta=meta, messages=messages, cursor=cursor, now=self.now)
-        except SQLAlchemyError as exc:
-            raise _Stop("db_busy" if _transient(exc) else "db_error") from None
-        self.status.messages_written += len(messages)
-        self.messages_left -= len(messages)
 
 
 def _read(candidate: paths.Candidate, cursor: ConversationCursor | None, decided: Plan,
@@ -160,76 +118,17 @@ def _file(run: _Pass, candidate: paths.Candidate, cursor: ConversationCursor | N
         status.state = "partial"
 
 
+def _present(_run: _Pass, listing: paths.Listing, _cursors: dict) -> set[str]:
+    return {c.path.name.removesuffix(".jsonl") for c in listing.candidates}
+
+
 def claude_pass(factory: sessionmaker[Session], configured_root: Path, policy: Policy, *,
                 stopping: threading.Event, state: ProcessState, now: datetime,
                 read_budget: int = READ_BUDGET,
                 message_budget: int = MESSAGE_BUDGET) -> SourceStatus:
-    run = _Pass(factory, policy, stopping, now, read_budget, message_budget)
-    run.status.last_pass_at = now
-    # Only a listing judged complete by this very pass may name the files present (spec §6.6).
-    state.listed.pop(SOURCE, None)
-    try:
-        listing = paths.iter_claude(paths.check_root(configured_root, SOURCE))
-    except paths.SourceRefused as exc:
-        run.status.state, run.status.code = "unavailable", exc.code
-        _log(run.status)
-        return run.status
-    run.status.codes.update(listing.codes)
-    complete = not any(listing.codes[code] for code in INCOMPLETE)
-    old: list[paths.Candidate] = []
-    try:
-        cursors = store.load_cursors(factory, SOURCE)
-        for candidate in sorted(listing.candidates, key=lambda c: (-c.mtime_ns, c.path_key)):
-            if stopping.is_set():
-                raise _Stop("stopping")
-            cursor = cursors.get(candidate.path_key)
-            decided = plan(cursor, candidate, policy)
-            if decided.action == "mark_old":
-                if cursor is None or not unchanged(cursor, candidate):
-                    old.append(candidate)
-            elif decided.action == "read":
-                if run.read_left < jsonl_tail.LINE_MAX or run.messages_left <= 0:
-                    run.status.state = "partial"  # plan A4: the rest waits for the next pass
-                    continue
-                _file(run, candidate, cursor, decided)
-        store.mark_old(factory, source=SOURCE, candidates=old, now=now)
-    except _Stop as stop:
-        run.status.state, run.status.code = "interrupted", stop.code
-        if stop.code != "stopping":
-            run.status.codes[stop.code] += 1
-    except SQLAlchemyError as exc:
-        run.status.state = "interrupted"
-        run.status.code = "db_busy" if _transient(exc) else "db_error"
-        run.status.codes[run.status.code] += 1
-    judged = run.status.lines_judged
-    if run.status.state in ("ok", "partial") and judged >= DEGRADED_MIN_LINES \
-            and 2 * run.bad >= judged:  # an interruption keeps its state and its code
-        run.status.state = "degraded"
-    if complete and run.status.state in ("ok", "partial"):
-        _presence(run, listing, state)
-    _log(run.status)
-    return run.status
-
-
-def _presence(run: _Pass, listing: paths.Listing, state: ProcessState) -> None:
-    present = {c.path.name.removesuffix(".jsonl") for c in listing.candidates}
-    absent = state.absent_passes.setdefault(SOURCE, Counter())
-    try:
-        store.mark_presence(run.factory, source=SOURCE, present=present, absent_passes=absent,
-                            now=run.now)
-    except SQLAlchemyError as exc:
-        run.status.state = "interrupted"
-        run.status.code = "db_busy" if _transient(exc) else "db_error"
-        run.status.codes[run.status.code] += 1
-        return
-    state.listed[SOURCE] = frozenset(c.path_key for c in listing.candidates)
-
-
-def _log(status: SourceStatus) -> None:
-    dropped = sum(n for code, n in status.codes.items() if code in LINE_CODES)
-    detail = ", ".join(f"{code}={n}" for code, n in sorted(status.codes.items()) if n)
-    log.info(
-        "conversations %s : état=%s%s, %d fichiers lus, %d messages écrits, %d octets, "
-        "%d lignes écartées (%s)", SOURCE, status.state,
-        f" ({status.code})" if status.code else "", status.files_read,
-        status.messages_written, status.bytes_read, dropped, detail or "aucun code")
+    # Callbacks resolve the module names at call time: tests replace them.
+    return run_pass(
+        SOURCE, factory, configured_root, policy, stopping=stopping, state=state, now=now,
+        read_budget=read_budget, message_budget=message_budget,
+        list_files=lambda root: paths.iter_claude(root), plan_file=plan,
+        read_file=lambda *args: _file(*args), present_ids=_present, line_codes=LINE_CODES)

@@ -89,6 +89,12 @@ def _masked_whole() -> Joined:
     return joined
 
 
+def masked_whole() -> Joined:
+    """The text of a message masked whole, reported as redacted (as `join_blocks` does when a
+    secret spans a join)."""
+    return _masked_whole()
+
+
 def join_blocks(parts: list[str]) -> Joined:
     """Text blocks joined by a blank line, which keeps each block's word boundaries for
     `redact`. When a secret (or its label) may span a join (see `_crosses`), the whole message
