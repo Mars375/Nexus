@@ -130,6 +130,9 @@ def test_a_snippet_window_ending_or_starting_on_a_mark_keeps_it_whole(client):
     assert cut_snippet("x [REDACTED…") == "x …"
     assert cut_snippet("…REDACTED] y") == "…[REDACTED] y"
     assert cut_snippet("x [\x02REDA…") == "x …"
+    # Third review: without the ellipsis SQLite cut nothing, so a final `[` is real text.
+    assert cut_snippet("\x02cible\x03 [") == "\x02cible\x03 ["
+    assert cut_snippet("x [REDA") == "x [REDA"
     # Second review: a highlighted `REDACTED` that opens the window.
     assert cut_snippet("…\x02REDACTED\x03] y") == "…[\x02REDACTED\x03] y"
     assert cut_snippet("\x02REDACTED\x03] y") == "[\x02REDACTED\x03] y"
@@ -259,3 +262,9 @@ def test_a_database_error_is_a_fixed_answer(client, caplog, monkeypatch, orig, s
     assert len(lines) == 5
     assert not [r for r in caplog.records if "secret_sql" in r.getMessage()
                 or "zqparam" in r.getMessage() or r.exc_info]
+
+
+def test_a_final_bracket_of_a_whole_body_is_kept(client):
+    # Third review of PR 4: the window covers the whole body, nothing was cut.
+    seed(client, bodies=["cible ["])
+    assert hits(client, "cible")[0]["snippet"] == "\x02cible\x03 ["

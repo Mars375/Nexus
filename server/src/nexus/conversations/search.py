@@ -108,7 +108,7 @@ def _whole_marks(snippet: str) -> str:
     more = snippet.endswith(_MORE)
     body = snippet[:-1] if more else snippet
     bracket = body.rfind("[")
-    if bracket >= 0:
+    if bracket >= 0 and more:  # without the ellipsis SQLite cut nothing: the `[` is real text
         rest = body[bracket:].replace(_OPEN, "").replace(_CLOSE, "")
         if len(rest) < len(_MARK) and _MARK.startswith(rest):
             body, more = body[:bracket], True
