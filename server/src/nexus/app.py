@@ -28,6 +28,7 @@ from nexus.auth.deps import Authenticated
 from nexus.auth.tickets import TicketStore
 from nexus.clock import now
 from nexus.config import Settings
+from nexus.conversations import api as conversations_api
 from nexus.conversations import loop as conv_loop
 from nexus.conversations import models as conv_models
 from nexus.db import make_engine
@@ -204,6 +205,8 @@ def create_app(
     app.include_router(approvals_api.router)
     app.include_router(runs_api.router)
     app.include_router(now_view.router)
+    # Humans only (ADR-025 D11): the router refuses an agent before any read.
+    app.include_router(conversations_api.router)
     # WebSocket: single-use ticket (#57); POST /api/ws-ticket itself requires a token.
     app.include_router(live.router)
 

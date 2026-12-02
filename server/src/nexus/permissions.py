@@ -85,3 +85,15 @@ def check_dispatch(actor: str) -> None:
             "confier une tâche ou annuler un run : réservé aux humains ; propose-le avec un "
             "événement needs_human",
         )
+
+
+def check_conversations(actor: str) -> None:
+    """The conversation index holds Loïc's private messages: humans only (ADR-025 D11, C10).
+
+    Checked by the router before any validation or read, so an agent learns nothing, not even
+    whether a handle exists.
+    """
+    if actor not in HUMANS:
+        raise Forbidden(
+            "human_only", "conversations : lecture réservée aux humains (messages privés de Loïc)"
+        )
