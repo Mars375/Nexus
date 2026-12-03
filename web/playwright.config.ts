@@ -1,10 +1,12 @@
 import { defineConfig } from '@playwright/test'
+import { conversationsFixture } from './e2e/conversations-fixture'
 import { API_PORT, WEB_PORT, childTempPath, claudeFixture, codexFixture, dataDirPath, storageStatePath } from './e2e/e2e-env'
 
 const dataDir = dataDirPath()
 const codex = codexFixture()
 const claude = claudeFixture()
 const childTemp = childTempPath()
+const conversations = conversationsFixture()
 
 export default defineConfig({
   testDir: './e2e',
@@ -35,6 +37,8 @@ export default defineConfig({
     // runs-claude.spec confie des tâches au faux Claude Code du serveur de test (Nexus fait le commit) ; il crée ses propres tâches.
     { name: 'runs-claude', testMatch: /runs-claude.spec.ts/, dependencies: ['work'] },
     { name: 'auth', testMatch: /auth.spec.ts/, dependencies: ['work'] },
+    // conversations.spec reads invented sessions from the disposable data dir (e2e/conversations-fixture.ts); its tables are its own.
+    { name: 'conversations', testMatch: /conversations.spec.ts/, dependencies: ['work'] },
   ],
   webServer: [
     {
@@ -47,6 +51,10 @@ export default defineConfig({
         NEXUS_CLAUDE_BIN: claude.bin,
         NEXUS_RUN_WORKDIRS: codex.repo,
         NEXUS_RUN_MAX_MINUTES: '5',
+        // Invented Claude Code and Codex sessions, never ~/.claude nor ~/.codex; 10 s is the shortest pass.
+        NEXUS_CONV_CLAUDE_ROOT: conversations.claudeRoot,
+        NEXUS_CONV_CODEX_ROOT: conversations.codexRoot,
+        NEXUS_CONV_POLL_SECONDS: '10',
         // Outside Windows, Nexus registers `codex` only with this setting (process stop not guaranteed,
         // spec #186 §4.3): Linux CI sets it for the fake Codex; on Windows it stays unset (job object).
         ...(process.platform === 'win32' ? {} : { NEXUS_RUN_WEAK_CONTAINMENT: '1' }),

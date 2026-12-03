@@ -62,6 +62,8 @@ Le tableau de tâches de Nexus, lisible par Loïc **et** par les agents.
 
 **Actions :** répondre (gated selon le canal), créer une tâche depuis un message, lier un message à une tâche, marquer « promesse » ou « décision ».
 
+**Livré par le lot 1 (ADR-025, #204)** : la lecture seule des sessions Claude Code et Codex (Hermes avec la PR 6), réservée aux humains ; la liste filtrable par source et par projet (projets des pages chargées) ; le fil avec la provenance de la conversation (source, référence de session, « indexée il y a … ») et l'auteur de chaque message ; la recherche plein texte sur 31 jours, extraits surlignés et secrets masqués ; l'état de chaque source ; le suivi des messages qui arrivent et la disparition d'une conversation purgée. Restent pour les lots suivants : les filtres par agent, contact, canal et date, un lien ouvrable vers l'origine (fichiers locaux, ADR-017), la discussion, le contact d'un tiers et les actions (la création de tâche depuis un message vient avec la PR 7).
+
 ## 4. Inbox — « Qu'est-ce qui attend une action de ma part ? »
 
 - Mails à traiter (nécessite réponse, échéance) ;
