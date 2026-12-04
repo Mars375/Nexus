@@ -60,10 +60,12 @@ export function useConversationList(filters: ListFilters, enabled: boolean, inte
 
 export type Submitted = { q: string; source: string }
 
+export const searchKey = (q: string, source: string) => [...conversationsKey, 'search', q, source]
+
 /** Runs only when Loïc submits; never again by itself (O7): no interval, no focus refetch. */
 export function useSearch(submitted: Submitted | null, enabled: boolean) {
   return useQuery({
-    queryKey: [...conversationsKey, 'search', submitted?.q ?? '', submitted?.source ?? ''],
+    queryKey: searchKey(submitted?.q ?? '', submitted?.source ?? ''),
     queryFn: ({ signal }) => conversationsApi.search(submitted!.q, submitted!.source || null, signal),
     enabled: enabled && submitted !== null,
     staleTime: Infinity,

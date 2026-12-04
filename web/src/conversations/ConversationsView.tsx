@@ -7,7 +7,7 @@ import { ConversationList } from './ConversationList'
 import { SearchForm, SearchResults } from './ConversationSearch'
 import { ConversationThread } from './ConversationThread'
 import { explain } from './conversationsApi'
-import { conversationsKey, pollMs, useConversationList, useSearch, useSources, type ListFilters } from './queries'
+import { conversationsKey, pollMs, searchKey, useConversationList, useSearch, useSources, type ListFilters } from './queries'
 import { conversationHash, type ConversationsRoute } from './route'
 import { SourcesPanel } from './SourcesPanel'
 import { folderName, sourceLabel } from './vocabulary'
@@ -79,8 +79,14 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
             text={text}
             onText={setText}
             onSubmit={(q) => {
-              setSubmitted(q)
-              if (submitted === q) void search.refetch()
+              // Every submission asks the server again: a query run earlier (A, then B, then A)
+              // would otherwise come back from the cache, never refreshed (staleTime: Infinity).
+              if (submitted === q) {
+                void search.refetch()
+              } else {
+                client.removeQueries({ queryKey: searchKey(q, filters.source), exact: true })
+                setSubmitted(q)
+              }
             }}
             onClear={submitted ? () => { setSubmitted(null); setText('') } : null}
             windowDays={page?.window_days ?? null}

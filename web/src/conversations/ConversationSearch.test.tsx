@@ -49,6 +49,18 @@ test('a search runs on submit only, never per key, and its text never reaches th
   expect(window.location.hash).not.toContain('cible')
 })
 
+test('submitting a query run earlier asks the server again (A, then B, then A)', async () => {
+  const calls = api()
+  mount(<ConversationsView route={parseConversationsHash('#/conversations')} />)
+  submit('alpha')
+  await waitFor(() => expect(searchCalls(calls)).toHaveLength(1))
+  submit('beta')
+  await waitFor(() => expect(searchCalls(calls)).toHaveLength(2))
+  submit('alpha')
+  await waitFor(() => expect(searchCalls(calls)).toHaveLength(3))
+  expect(searchCalls(calls).map((c) => c.params.get('q'))).toEqual(['alpha', 'beta', 'alpha'])
+})
+
 test('a result: highlighted term, masked secret as a badge, author, source, link to the message', async () => {
   const snippet = 'clé \x02cible\x03 puis [\x02REDACTED\x03] et <b>gras</b>'
   api(() => json(200, { hits: [hit(5, { snippet, author: 'unknown' })] }))
