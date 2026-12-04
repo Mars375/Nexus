@@ -34,19 +34,20 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   useEffect(() => {
     if (hidden) client.removeQueries({ queryKey: conversationsKey })
   }, [hidden, client])
+  // Projects come from the pages loaded so far (O8): there is no route listing them.
+  const [seenRows, setSeenRows] = useState(list.data)
   const [wasHidden, setWasHidden] = useState(hidden)
   if (hidden !== wasHidden) {
     setWasHidden(hidden)
     if (hidden) {
       setSubmitted(null)
       setKnown([])
+      setSeenRows(undefined)
       setFilters(NO_FILTER)
     }
   }
-
-  // Projects come from the pages loaded so far (O8): there is no route listing them.
-  const [seenRows, setSeenRows] = useState(list.data)
-  if (list.data !== seenRows) {
+  // Never while hidden: a list page landing with the lock must not bring a project path back.
+  if (!hidden && list.data !== seenRows) {
     setSeenRows(list.data)
     const found = new Set((list.data ?? []).map((c) => c.workspace))
     const added = [...found].filter((w): w is string => !!w && !known.includes(w))

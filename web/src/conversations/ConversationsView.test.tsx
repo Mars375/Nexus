@@ -4,7 +4,7 @@ import { clearToken, markLocked, markUnlocked, setToken } from '@/auth'
 import type { SourcesPage } from './conversationsApi'
 import { ConversationsView } from './ConversationsView'
 import { parseConversationsHash } from './route'
-import { conversation, json, messagePage, mount, serve, source, sourcesPage, type Call } from './testSupport'
+import { conversation, deferred, json, messagePage, mount, serve, source, sourcesPage, type Call } from './testSupport'
 
 const TOKEN = 'nxt_' + 'A'.repeat(43)
 const LIST = { conversations: [conversation(1), conversation(2, { workspace: '/home/loic/autre', source: 'codex', title: null })], next_cursor: null }
@@ -166,6 +166,22 @@ test('a lock clears the filters: unlocked, the project select and the query are 
   expect(select).toHaveValue('')
   expect(within(select).getByRole('option', { selected: true })).toHaveTextContent('Tous les projets')
   expect(screen.queryByRole('button', { name: 'Retirer les filtres' })).toBeNull()
+})
+
+test('a list page landing after the token is forgotten brings no project path back', async () => {
+  const held = deferred<Response>()
+  serve((path) => {
+    if (path === '/api/conversation-sources') return json(200, sourcesPage())
+    if (path === '/api/conversations') return held.promise
+    return json(404, {})
+  })
+  mount(view())
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Filtrer par projet' })).toBeInTheDocument())
+  act(() => clearToken())
+  await act(async () => { held.resolve(json(200, LIST)) })
+  const select = screen.getByRole('combobox', { name: 'Filtrer par projet' })
+  expect(within(select).queryByRole('option', { name: /autre/ })).toBeNull()
+  expect(select.innerHTML).not.toContain('/home/loic/autre')
 })
 
 test('the token forgotten: bodies leave the DOM and the cache at once', async () => {
