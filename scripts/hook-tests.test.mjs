@@ -17,9 +17,20 @@ function findSh() {
 }
 const sh = findSh();
 
+// The GIT_* variables a hook exports (an absolute GIT_INDEX_FILE for `git commit -a`) and the
+// developer's global or system git config (commit.gpgsign, global hooks) never reach the
+// throwaway repository: neither git here nor the script under test.
+function isolated(root) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const config = `${root}.gitconfig`;
+  writeFileSync(config, "");
+  return { ...env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" };
+}
+
 function repo(files) {
   const root = mkdtempSync(join(tmpdir(), "hook-tests-"));
-  const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  const env = isolated(root);
+  const git = (...args) => execFileSync("git", args, { cwd: root, env, stdio: "pipe" });
   git("init", "-q");
   git("config", "user.email", "t@example.invalid");
   git("config", "user.name", "t");
@@ -53,11 +64,11 @@ function repo(files) {
       git("add", path);
     }
   }
-  return root;
+  return { root, env };
 }
 
 function run(files, env = {}) {
-  const root = repo(files);
+  const { root, env: clean } = repo(files);
   try {
     const bin = join(root, ".stub-bin");
     const log = join(root, ".runs.log");
@@ -68,13 +79,14 @@ function run(files, env = {}) {
     }
     const result = spawnSync(sh, ["scripts/hook-tests.sh"], {
       cwd: root,
-      env: { ...process.env, NEXUS_HOOK_FULL: "", ...env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      env: { ...clean, NEXUS_HOOK_FULL: "", ...env, PATH: `${bin}${delimiter}${process.env.PATH}` },
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
     return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(clean.GIT_CONFIG_GLOBAL, { force: true });
   }
 }
 
@@ -163,4 +175,23 @@ test("a change to the hook scripts runs their own tests", { skip }, () => {
   assert.deepEqual(run({ "scripts/hook-tests.test.mjs": "// changed\n" }), [
     "node --test scripts/check-file-size.test.mjs scripts/hook-tests.test.mjs",
   ]);
+});
+
+test("a hook's GIT_INDEX_FILE and the developer's git config do not leak in", { skip }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "hook-tests-foreign-"));
+  const saved = { ...process.env };
+  try {
+    writeFileSync(join(dir, "gitconfig"), "[commit]\n\tgpgsign = true\n[core]\n\thooksPath = /nonexistent\n");
+    process.env.GIT_INDEX_FILE = join(dir, "foreign-index");
+    process.env.GIT_CONFIG_GLOBAL = join(dir, "gitconfig");
+    assert.deepEqual(run({ "web/src/a.ts": "export const a = 2\n" }), [
+      "pnpm typecheck",
+      "pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests src/a.ts",
+    ]);
+    assert.equal(existsSync(join(dir, "foreign-index")), false);
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
