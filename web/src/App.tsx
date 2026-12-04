@@ -2,6 +2,9 @@ import clsx from 'clsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Toaster } from 'sonner'
+import { ConversationsView } from './conversations/ConversationsView'
+import { conversationsKey } from './conversations/queries'
+import { isConversationsHash, parseConversationsHash } from './conversations/route'
 import { clearToken, onUnlockedElsewhere, takeFocusToRestore, useAuth } from './auth'
 import { HealthStatus } from './HealthStatus'
 import { LockScreen } from './LockScreen'
@@ -10,15 +13,17 @@ import { NowView } from './now/NowView'
 import { WorkView } from './tasks/WorkView'
 import { Button } from './ui'
 
-type View = 'maintenant' | 'travail'
+type View = 'maintenant' | 'travail' | 'conversations'
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'maintenant', label: 'Maintenant' },
   { id: 'travail', label: 'Travail' },
+  { id: 'conversations', label: 'Conversations' },
 ]
 
 function currentView(): View {
   const hash = window.location.hash
+  if (isConversationsHash(hash)) return 'conversations'
   return hash === '#/travail' || hash.startsWith('#/travail/') ? 'travail' : 'maintenant'
 }
 
@@ -29,6 +34,7 @@ function openTaskFromHash(): string | null {
 export default function App() {
   const [view, setView] = useState<View>(currentView)
   const [open, setOpen] = useState<string | null>(openTaskFromHash)
+  const [conversation, setConversation] = useState(() => parseConversationsHash(window.location.hash))
   const live = useLiveUpdates() // reste actif sous l'écran verrouillé : la connexion continue après le déverrouillage
   const { locked, hasToken } = useAuth()
   const client = useQueryClient()
@@ -49,10 +55,20 @@ export default function App() {
   }, [locked])
 
   useEffect(() => {
-    const onHash = () => { setView(currentView()); setOpen(openTaskFromHash()) }
+    const onHash = () => {
+      setView(currentView())
+      setOpen(openTaskFromHash())
+      setConversation(parseConversationsHash(window.location.hash))
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  // Locked, or the token forgotten (here or in another tab), from any view: conversation titles,
+  // snippets and bodies leave the cache at once (O6).
+  useEffect(() => {
+    if (locked || !hasToken) client.removeQueries({ queryKey: conversationsKey })
+  }, [locked, hasToken, client])
 
   // Another tab stored a token while this one was locked: the views re-read their data.
   useEffect(() => onUnlockedElsewhere(() => { void client.invalidateQueries() }), [client])
@@ -84,7 +100,12 @@ export default function App() {
               <Button
                 variant="ghost"
                 className="mt-auto justify-start px-2.5 text-xs"
-                onClick={() => { clearToken(); void client.invalidateQueries() }}
+                onClick={() => {
+                  // Conversation bodies never outlive the token that read them (O6).
+                  client.removeQueries({ queryKey: conversationsKey })
+                  clearToken()
+                  void client.invalidateQueries()
+                }}
               >
                 Oublier le jeton
               </Button>
@@ -93,6 +114,8 @@ export default function App() {
           <main ref={mainRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
             {view === 'travail' ? (
               <WorkView openTask={open} />
+            ) : view === 'conversations' ? (
+              <ConversationsView route={conversation} />
             ) : (
               <NowView />
             )}

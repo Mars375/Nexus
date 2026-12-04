@@ -38,6 +38,87 @@ test('#/travail et #/travail/<tâche> ouvrent Travail', () => {
   expect(current()).toBe('Travail')
 })
 
+/** The conversation routes answer conversation-shaped bodies; the rest, `[]`. */
+function stubConversationsApi() {
+  const conv = {
+    id: 'nx-conv-1', external_ref: 'claude-session:x', source: 'claude-code', channel: null, title: 'Session privée',
+    workspace: null, git_branch: null, started_at: null, last_message_at: '2026-11-27T10:00:00+00:00', message_count: 1,
+    missing_since: null, measured_at: '2026-11-27T10:00:00+00:00',
+  }
+  const body = {
+    id: 'nx-msg-1', conversation: 'nx-conv-1', role: 'user', author: 'loic', at: conv.measured_at, body: 'corps privé',
+    truncated: false, redacted: false, model: null, cursor: 'm1.2026-11-27T10:00:00+00:00.1', source: 'claude-code',
+    measured_at: conv.measured_at,
+  }
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/health') return jsonResponse(200, HEALTH)
+    if (url.startsWith('/api/conversation-sources')) return jsonResponse(200, { sources: [], window_days: 31, retention_days: 31, poll_seconds: 60, measured_at: conv.measured_at })
+    if (url.startsWith('/api/conversations/nx-conv-1/messages')) return jsonResponse(200, { conversation: conv, messages: [body], more_before: false, more_after: false })
+    if (url.startsWith('/api/conversations')) return jsonResponse(200, { conversations: [conv], next_cursor: null })
+    return jsonResponse(200, [])
+  }))
+}
+
+test('#/conversations/<conversation> ouvre Conversations et son fil', async () => {
+  stubConversationsApi()
+  setToken(TOKEN)
+  window.location.hash = '#/conversations/nx-conv-1'
+  render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>)
+  expect(current()).toBe('Conversations')
+  expect(await screen.findByText('corps privé')).toBeInTheDocument()
+})
+
+test('« Oublier le jeton » retire aussitôt les conversations du DOM et du cache', async () => {
+  stubConversationsApi()
+  setToken(TOKEN)
+  window.location.hash = '#/conversations/nx-conv-1'
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+  await screen.findByText('corps privé')
+  fireEvent.click(screen.getByRole('button', { name: 'Oublier le jeton' }))
+  expect(screen.queryByText('corps privé')).toBeNull()
+  expect(screen.queryByText('Session privée')).toBeNull()
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).every((q) => q.state.data === undefined)).toBe(true)
+})
+
+test('un verrouillage depuis une autre vue retire aussi les conversations du cache', async () => {
+  stubConversationsApi()
+  setToken(TOKEN)
+  window.location.hash = '#/conversations/nx-conv-1'
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+  await screen.findByText('corps privé')
+  act(() => {
+    window.location.hash = '#/travail'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  await screen.findByRole('heading', { name: 'Travail' })
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).some((q) => q.state.data !== undefined)).toBe(true)
+  act(() => markLocked('invalid_token'))
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).every((q) => q.state.data === undefined)).toBe(true)
+})
+
+test('un jeton oublié dans un autre onglet retire les conversations du cache, même depuis une autre vue', async () => {
+  stubConversationsApi()
+  setToken(TOKEN)
+  window.location.hash = '#/conversations/nx-conv-1'
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+  await screen.findByText('corps privé')
+  act(() => {
+    window.location.hash = '#/travail'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  await screen.findByRole('heading', { name: 'Travail' })
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).some((q) => q.state.data !== undefined)).toBe(true)
+  act(() => {
+    window.localStorage.removeItem('nexus.token')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'nexus.token', newValue: null }))
+  })
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).every((q) => q.state.data === undefined)).toBe(true)
+})
+
 // --- Jeton d'acteur (ADR-020) ----------------------------------------------------------------
 
 const TOKEN = 'nxt_' + 'A'.repeat(43)

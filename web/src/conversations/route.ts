@@ -1,0 +1,38 @@
+/*
+ * Hash routes of the Conversations view (plan PR 5 §2.1, O4). The handle, the found message and its
+ * `thread_cursor` live in the hash, so a result reopens after a reload; the search text never
+ * does (it would stay in the browser history). Formats mirror the server (`queries._REF`,
+ * `queries._CURSOR`): anything else is ignored, never repaired.
+ */
+
+export type Anchor = { after: string; msg: string }
+export type ConversationsRoute = { conversation: string | null; anchor: Anchor | null; lost: boolean }
+
+const BASE = '#/conversations'
+const REF = /^nx-conv-\d{1,12}$/
+const MSG = /^nx-msg-\d{1,12}$/
+const CURSOR = /^m1\.[0-9TZ:+.-]{20,40}\.\d{1,12}$/
+
+export const isConversationsHash = (hash: string): boolean =>
+  hash === BASE || hash.startsWith(`${BASE}/`) || hash.startsWith(`${BASE}?`)
+
+export function parseConversationsHash(hash: string): ConversationsRoute {
+  const rest = hash.startsWith(`${BASE}/`) ? hash.slice(BASE.length + 1) : ''
+  const cut = rest.indexOf('?')
+  const ref = cut < 0 ? rest : rest.slice(0, cut)
+  const conversation = REF.test(ref) ? ref : null
+  if (conversation === null || cut < 0) return { conversation, anchor: null, lost: false }
+  const query = new URLSearchParams(rest.slice(cut + 1))
+  const after = query.get('depuis')
+  const msg = query.get('msg')
+  if (after !== null && msg !== null && CURSOR.test(after) && MSG.test(msg)) {
+    return { conversation, anchor: { after, msg }, lost: false }
+  }
+  return { conversation, anchor: null, lost: after !== null || msg !== null }
+}
+
+export function conversationHash(ref: string | null, anchor?: Anchor | null): string {
+  if (ref === null) return BASE
+  if (!anchor) return `${BASE}/${ref}`
+  return `${BASE}/${ref}?depuis=${encodeURIComponent(anchor.after)}&msg=${encodeURIComponent(anchor.msg)}`
+}
