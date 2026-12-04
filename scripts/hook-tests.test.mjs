@@ -175,6 +175,13 @@ test("a web path with a space stays one argument", { skip }, () => {
   assert.deepEqual(lastArgCounts, ["1", "7"]);  // `src/My Panel.tsx` is one argument
 });
 
+test("a non-ASCII web path is matched, not quoted", { skip }, () => {
+  assert.deepEqual(run({ "web/src/Café.tsx": "export const c = 1\n" }), [
+    "pnpm typecheck",
+    "pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests src/Café.tsx",
+  ]);
+});
+
 test("a module no test names runs nothing, CI covers it", { skip }, () => {
   assert.deepEqual(run({ "server/src/nexus/unused.py": "y = 2\n" }), []);
 });

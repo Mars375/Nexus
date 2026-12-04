@@ -4,11 +4,13 @@
 # Tested by scripts/hook-tests.test.mjs.
 set -e
 
+# Paths are read raw (core.quotepath=false): git quotes a non-ASCII path by default, and a quoted
+# path matches no rule below.
 # Every staged path, deletions included: a deleted module breaks what still imports it. A
 # rename counts as both paths: its old name is what the tests still import.
-staged=$(git diff --cached --name-only --no-renames)
+staged=$(git -c core.quotepath=false diff --cached --name-only --no-renames)
 # Only paths that still exist are handed to a test runner.
-present=$(git diff --cached --name-only --diff-filter=ACMR)
+present=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)
 
 if [ "$NEXUS_HOOK_FULL" = "1" ]; then
   pnpm typecheck
@@ -29,7 +31,7 @@ fi
 # A deleted or renamed-away file, or a file that is not code (a test may read `index.css`), has
 # no import graph to follow: the whole web suite too.
 web_src=$(echo "$present" | grep -E '^web/src/.*\.(ts|tsx)$' || true)
-web_gone=$(git diff --cached --name-only --no-renames --diff-filter=D | grep -E '^web/src/' || true)
+web_gone=$(git -c core.quotepath=false diff --cached --name-only --no-renames --diff-filter=D | grep -E '^web/src/' || true)
 web_other=$(echo "$present" | grep -E '^web/src/' | grep -vE '\.(ts|tsx)$' || true)
 if echo "$staged" | grep -qE '^web/(src/test-setup\.ts|vite\.config|vitest|package\.json|pnpm-lock)' \
   || [ -n "$web_gone" ] || [ -n "$web_other" ]
