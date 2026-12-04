@@ -48,6 +48,14 @@ export const INITIAL: ThreadState = {
   busy: null, cursorLost: false, openings: 0, prepends: 0,
 }
 
+/** A quiet tail that changes a field of the conversation (title, absence, branch…) is not quiet. */
+function sameConversation(a: Conversation | null, b: Conversation): boolean {
+  return a !== null && (Object.keys(b) as (keyof Conversation)[]).every((k) => a[k] === b[k])
+}
+
+/** Pages only land in an open thread: one that comes after a 404, a reset or a lock puts no body back. */
+const PAGES: ReadonlySet<Action['type']> = new Set(['prepended', 'appended', 'tail'])
+
 function fresh(known: Message[], incoming: Message[]): Message[] {
   const seen = new Set(known.map((m) => m.id))
   return incoming.filter((m) => !seen.has(m.id))
@@ -61,6 +69,7 @@ function atEnd(state: ThreadState, page: MessagePage): Pick<ThreadState, 'knownC
 }
 
 export function reduce(state: ThreadState, action: Action): ThreadState {
+  if (PAGES.has(action.type) && state.status !== 'ready') return state
   switch (action.type) {
     case 'opened': {
       const { page, anchor } = action
@@ -98,8 +107,10 @@ export function reduce(state: ThreadState, action: Action): ThreadState {
     case 'tail': {
       const { page } = action
       const newer = fresh(state.messages, page.messages)
-      if (newer.length === 0 && page.conversation.message_count === state.conversation?.message_count &&
-        !page.more_after && state.stale === null) return state
+      // Quiet only if the count still matches what was judged: an older page may have shown a new one.
+      const counted = state.knownCount === null || page.conversation.message_count === state.knownCount + state.added
+      if (newer.length === 0 && !page.more_after && state.stale === null && counted &&
+        sameConversation(state.conversation, page.conversation)) return state
       const end = atEnd(state, page)
       const added = end.knownCount === null ? 0 : end.added + (state.knownCount === null ? 0 : newer.length)
       const countChanged = end.knownCount !== null && page.conversation.message_count !== end.knownCount + added

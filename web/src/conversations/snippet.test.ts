@@ -61,3 +61,11 @@ test('the ellipsis of a cut stays text, empty input gives nothing', () => {
 test('consecutive redaction marks stay separate badges', () => {
   expect(segments('[REDACTED][REDACTED]', { marks: true })).toEqual([r(), r()])
 })
+
+test('a closing mark inside the brackets of a redaction mark ends the highlight', () => {
+  expect(segments(`${O}bar [REDACTED${C}] baz`, { marks: true })).toEqual([t('bar ', true), r(true), t(' baz')])
+})
+
+test('an opening mark inside the brackets of a redaction mark starts the highlight', () => {
+  expect(segments(`[${O}REDACTED] bar${C} baz`, { marks: true })).toEqual([r(true), t(' bar', true), t(' baz')])
+})

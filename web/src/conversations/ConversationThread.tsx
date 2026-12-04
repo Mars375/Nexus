@@ -48,16 +48,19 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
         found.current.scrollIntoView?.({ block: 'start' })
         found.current.focus({ preventScroll: true })
         stuck.current = false
-      } else if (!anchor) {
+      } else if (!anchor || state.cursorLost) {
         el.scrollTop = el.scrollHeight
         stuck.current = true
+      } else {
+        // Opened past a purged found message: the reader stays where the thread starts.
+        stuck.current = isAtBottom()
       }
     } else if (state.prepends !== before.prepends) {
       el.scrollTop = el.scrollHeight - fromBottom.current
     } else if (state.messages.length > before.length && stuck.current) {
       el.scrollTop = el.scrollHeight
     }
-  }, [state.openings, state.prepends, state.messages.length, state.highlight, anchor])
+  }, [state.openings, state.prepends, state.messages.length, state.highlight, state.cursorLost, anchor, isAtBottom])
 
   // A thread gone while Loïc reads it: focus moves to the notice that replaces it.
   useLayoutEffect(() => {

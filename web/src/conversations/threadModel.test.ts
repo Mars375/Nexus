@@ -127,3 +127,33 @@ test('a failure keeps the data, marked stale; a success clears the mark', () => 
   const first = reduce(INITIAL, { type: 'failed', message: 'x' })
   expect(first.status).toBe('error')
 })
+
+test('a quiet tail after an older page that changed the count still flags the thread', () => {
+  const older = reduce(openedAtEnd(), { type: 'prepended', page: page([0], {}, 4) })
+  const s = reduce(older, { type: 'tail', page: page([], {}, 4), atBottom: true })
+  expect(s.countChanged).toBe(true)
+})
+
+test('a quiet tail shows what changed in the heading of the conversation', () => {
+  const s = openedAtEnd()
+  const quiet = page([])
+  quiet.conversation = { ...quiet.conversation, missing_since: AT, title: 'Nouveau titre', git_branch: 'dev' }
+  const next = reduce(s, { type: 'tail', page: quiet, atBottom: true })
+  expect(next.conversation?.missing_since).toBe(AT)
+  expect(next.conversation?.title).toBe('Nouveau titre')
+  expect(next.conversation?.git_branch).toBe('dev')
+  expect(next.countChanged).toBe(false)
+  expect(ids(next)).toEqual(ids(s))
+})
+
+test('a page that lands after the thread is gone or reset puts no body back', () => {
+  const gone = reduce(openedAtEnd(), { type: 'gone' })
+  for (const action of [
+    { type: 'prepended', page: page([0]) },
+    { type: 'appended', page: page([4]) },
+    { type: 'tail', page: page([4], {}, 4), atBottom: true },
+  ] as const) {
+    expect(reduce(gone, action)).toBe(gone)
+    expect(reduce(INITIAL, action)).toBe(INITIAL)
+  }
+})

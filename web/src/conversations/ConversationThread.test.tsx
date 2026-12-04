@@ -226,3 +226,73 @@ test('new messages below the reading position: a pill counts them and leads to t
   expect(scroller.scrollTop).toBe(2000)
   expect(screen.queryByRole('button', { name: /nouveaux? messages?/ })).toBeNull()
 })
+
+/** jsdom lays nothing out: every scroller is 2000 px high in a 500 px window. */
+function tallScrollers() {
+  const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000)
+  const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  return () => {
+    height.mockRestore()
+    client.mockRestore()
+  }
+}
+const scrollerOf = () => screen.getByRole('list', { name: 'Messages' }).parentElement as HTMLElement
+
+test('a refused cursor reopens the thread scrolled to its end', async () => {
+  const restore = tallScrollers()
+  try {
+    serve((_, params) => params.get('after')
+      ? refusal(422, 'invalid_cursor', 'after : curseur invalide (jamais recopié)')
+      : json(200, messagePage([1, 2])))
+    mount(thread(ANCHOR))
+    await screen.findByText('Position du message perdue : fil ouvert à la fin.')
+    expect(scrollerOf().scrollTop).toBe(2000)
+  } finally {
+    restore()
+  }
+})
+
+test('opened after a purged found message, at the top: new messages do not pull the reader down', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const restore = tallScrollers()
+  try {
+    let tail = messagePage([], {}, 1)
+    serve((_, params) => json(200, params.get('after') === CURSOR ? messagePage([6], {}, 1) : tail))
+    mount(thread(ANCHOR))
+    await screen.findByText(/Le message trouvé n'est plus dans l'index/)
+    expect(scrollerOf().scrollTop).toBe(0)
+    tail = messagePage([7], {}, 2)
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    await screen.findByText('corps 7')
+    expect(scrollerOf().scrollTop).toBe(0)
+    expect(screen.getByRole('button', { name: '1 nouveau message' })).toBeInTheDocument()
+  } finally {
+    restore()
+  }
+})
+
+test('a 404 while an older page is on its way: that request is dropped, no body comes back', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const held = deferred<Response>()
+  const signals: AbortSignal[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const params = new URL(String(input), 'http://nexus.test').searchParams
+    if (params.get('before')) {
+      if (init?.signal) signals.push(init.signal)
+      return held.promise
+    }
+    if (params.get('after')) return refusal(404, 'not_found', 'conversation introuvable')
+    return json(200, messagePage([1, 2], { more_before: true }))
+  }))
+  mount(thread())
+  await screen.findByText('corps 2')
+  fireEvent.click(screen.getByRole('button', { name: 'Messages précédents' }))
+  await waitFor(() => expect(signals).toHaveLength(1))
+  await act(() => vi.advanceTimersByTimeAsync(10_000))
+  await screen.findByRole('heading', { name: 'Conversation partie' })
+  expect(signals[0].aborted).toBe(true)
+  held.resolve(json(200, messagePage([0], {}, 3)))
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+  expect(screen.getByRole('heading', { name: 'Conversation partie' })).toBeInTheDocument()
+  expect(bodies()).toHaveLength(0)
+})

@@ -75,6 +75,9 @@ export function useThread({ ref, anchor, enabled, pollMs, isAtBottom }: Options)
 
   const fail = useCallback((error: unknown) => {
     if (isGone(error)) {
+      // Every load still on its way (an older page, the poll) is dropped before the bodies go.
+      generation.current++
+      controller.current.abort()
       dispatch({ type: 'gone' })
       // The list drops the row at once instead of at its next read.
       void client.invalidateQueries({ queryKey: [...conversationsKey, 'list'] })

@@ -46,7 +46,10 @@ export function segments(text: string, { marks }: { marks: boolean }): Segment[]
   let from = 0
   for (let found = atom.exec(text); found; found = atom.exec(text)) {
     plain(text.slice(from, found.index))
-    out.push({ kind: 'redacted', hit: open || found[0].includes(OPEN) })
+    // A mark inside the brackets opens or closes the highlight around the badge, as a bare one would.
+    if (found[0].includes(OPEN)) open = true
+    out.push({ kind: 'redacted', hit: open })
+    if (found[0].includes(CLOSE)) open = false
     from = found.index + found[0].length
   }
   plain(text.slice(from))

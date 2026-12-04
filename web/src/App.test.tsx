@@ -99,6 +99,26 @@ test('un verrouillage depuis une autre vue retire aussi les conversations du cac
   expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).every((q) => q.state.data === undefined)).toBe(true)
 })
 
+test('un jeton oublié dans un autre onglet retire les conversations du cache, même depuis une autre vue', async () => {
+  stubConversationsApi()
+  setToken(TOKEN)
+  window.location.hash = '#/conversations/nx-conv-1'
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}><App /></QueryClientProvider>)
+  await screen.findByText('corps privé')
+  act(() => {
+    window.location.hash = '#/travail'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+  await screen.findByRole('heading', { name: 'Travail' })
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).some((q) => q.state.data !== undefined)).toBe(true)
+  act(() => {
+    window.localStorage.removeItem('nexus.token')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'nexus.token', newValue: null }))
+  })
+  expect(client.getQueryCache().findAll({ queryKey: ['conversations'] }).every((q) => q.state.data === undefined)).toBe(true)
+})
+
 // --- Jeton d'acteur (ADR-020) ----------------------------------------------------------------
 
 const TOKEN = 'nxt_' + 'A'.repeat(43)

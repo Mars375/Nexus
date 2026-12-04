@@ -64,10 +64,11 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  // Locked from any view: conversation titles, snippets and bodies leave the cache at once (O6).
+  // Locked, or the token forgotten (here or in another tab), from any view: conversation titles,
+  // snippets and bodies leave the cache at once (O6).
   useEffect(() => {
-    if (locked) client.removeQueries({ queryKey: conversationsKey })
-  }, [locked, client])
+    if (locked || !hasToken) client.removeQueries({ queryKey: conversationsKey })
+  }, [locked, hasToken, client])
 
   // Another tab stored a token while this one was locked: the views re-read their data.
   useEffect(() => onUnlockedElsewhere(() => { void client.invalidateQueries() }), [client])
