@@ -64,6 +64,6 @@ pnpm exec lint-staged
 # 5. Taille des fichiers : cliquet sur file-size-baseline.json (issue #39).
 pnpm check:size
 
-# 6. Typage et tests rapides. La suite Playwright se lance avant d'ouvrir la PR.
-pnpm typecheck
-pnpm test
+# 6. Typage et tests liés aux fichiers indexés (scripts/hook-tests.sh) ; la CI lance tout.
+#    NEXUS_HOOK_FULL=1 lance les suites complètes. La suite Playwright se lance avant la PR.
+sh scripts/hook-tests.sh
