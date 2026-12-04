@@ -26,12 +26,15 @@ fi
 if echo "$staged" | grep -qE '^web/(src/|tsconfig|vite\.config|vitest|package\.json|pnpm-lock)'; then
   pnpm typecheck
 fi
+# A deleted or renamed-away file, or a file that is not code (a test may read `index.css`), has
+# no import graph to follow: the whole web suite too.
 web_src=$(echo "$present" | grep -E '^web/src/.*\.(ts|tsx)$' || true)
-if echo "$staged" | grep -qE '^web/(src/test-setup\.ts|vite\.config|vitest|package\.json|pnpm-lock)'
+web_gone=$(git diff --cached --name-only --no-renames --diff-filter=D | grep -E '^web/src/' || true)
+web_other=$(echo "$present" | grep -E '^web/src/' | grep -vE '\.(ts|tsx)$' || true)
+if echo "$staged" | grep -qE '^web/(src/test-setup\.ts|vite\.config|vitest|package\.json|pnpm-lock)' \
+  || [ -n "$web_gone" ] || [ -n "$web_other" ]
 then
   (cd web && pnpm exec vitest run --maxWorkers=2)
-elif echo "$staged" | grep -qE '^web/src/' && [ -z "$web_src" ]; then
-  (cd web && pnpm exec vitest run --maxWorkers=2)  # only deletions: nothing left to relate to
 elif [ -n "$web_src" ]; then
   # shellcheck disable=SC2086
   (cd web && pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests \

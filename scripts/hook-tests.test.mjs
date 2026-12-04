@@ -102,6 +102,20 @@ test("a deleted web source still typechecks and runs the web suite", { skip }, (
   assert.deepEqual(run({ "web/src/a.ts": null }), ["pnpm typecheck", "pnpm exec vitest run --maxWorkers=2"]);
 });
 
+test("a non-code web file next to a source runs the whole web suite", { skip }, () => {
+  assert.deepEqual(run({ "web/src/index.css": "a {}\n", "web/src/a.ts": "export const a = 2\n" }), [
+    "pnpm typecheck",
+    "pnpm exec vitest run --maxWorkers=2",
+  ]);
+});
+
+test("a renamed web source runs the whole web suite", { skip }, () => {
+  assert.deepEqual(run({ "web/src/a.ts": { mv: "web/src/b.ts" } }), [
+    "pnpm typecheck",
+    "pnpm exec vitest run --maxWorkers=2",
+  ]);
+});
+
 test("a server module runs the test files that name it", { skip }, () => {
   assert.deepEqual(run({ "server/src/nexus/clock.py": "x = 2\n" }), [
     "uv run --directory server pytest -q tests/test_clock.py",
