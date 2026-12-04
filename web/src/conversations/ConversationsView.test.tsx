@@ -151,6 +151,23 @@ test('locked: no title nor body in the DOM, no conversation request; unlocked, e
   expect(rows()).toHaveLength(2)
 })
 
+test('a lock clears the filters: unlocked, the project select and the query are unfiltered', async () => {
+  const calls = api()
+  mount(view())
+  await waitFor(() => expect(rows()).toHaveLength(2))
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrer sur le projet autre' }))
+  await waitFor(() => expect(listCalls(calls).at(-1)?.params.get('workspace')).toBe('/home/loic/autre'))
+  act(() => markLocked('invalid_token'))
+  const before = listCalls(calls).length
+  act(() => markUnlocked())
+  await waitFor(() => expect(listCalls(calls).length).toBeGreaterThan(before))
+  expect(listCalls(calls).slice(before).every((c) => c.params.get('workspace') === null)).toBe(true)
+  const select = screen.getByRole('combobox', { name: 'Filtrer par projet' })
+  expect(select).toHaveValue('')
+  expect(within(select).getByRole('option', { selected: true })).toHaveTextContent('Tous les projets')
+  expect(screen.queryByRole('button', { name: 'Retirer les filtres' })).toBeNull()
+})
+
 test('the token forgotten: bodies leave the DOM and the cache at once', async () => {
   api()
   const { client } = mount(view('#/conversations/nx-conv-1'))

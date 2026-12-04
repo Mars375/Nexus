@@ -29,7 +29,8 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const list = useConversationList(filters, !locked, interval)
   const search = useSearch(submitted === null ? null : { q: submitted, source: filters.source }, !locked)
 
-  // Locked or token forgotten: every conversation query goes, results included; the typed text stays.
+  // Locked or token forgotten: every conversation query goes, results included, and the filters with
+  // the projects they were picked from; the typed text stays.
   useEffect(() => {
     if (hidden) client.removeQueries({ queryKey: conversationsKey })
   }, [hidden, client])
@@ -39,6 +40,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
     if (hidden) {
       setSubmitted(null)
       setKnown([])
+      setFilters(NO_FILTER)
     }
   }
 

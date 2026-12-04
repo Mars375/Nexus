@@ -271,6 +271,34 @@ test('opened after a purged found message, at the top: new messages do not pull 
   }
 })
 
+test('« Messages suivants » from the bottom keeps the reader on the page asked; a live tail still sticks', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const restore = tallScrollers()
+  try {
+    let tail = messagePage([], {}, 8)
+    serve((_, params) => {
+      const after = params.get('after')
+      if (after === CURSOR) return json(200, messagePage([5, 6], { more_before: true, more_after: true }, 8))
+      if (after === 'm1.2026-11-27T10:00:00+00:00.6') return json(200, messagePage([7, 8], {}, 8))
+      return json(200, tail)
+    })
+    mount(thread(ANCHOR))
+    await screen.findByRole('article', { current: true })
+    const scroller = scrollerOf()
+    scroller.scrollTop = 1500 // the reader went down to the end of what is shown
+    fireEvent.scroll(scroller)
+    fireEvent.click(screen.getByRole('button', { name: 'Messages suivants' }))
+    await screen.findByText('corps 8')
+    expect(scroller.scrollTop).toBe(1500)
+    tail = messagePage([9], {}, 9)
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    await screen.findByText('corps 9')
+    expect(scroller.scrollTop).toBe(2000)
+  } finally {
+    restore()
+  }
+})
+
 test('a 404 while an older page is on its way: that request is dropped, no body comes back', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   const held = deferred<Response>()

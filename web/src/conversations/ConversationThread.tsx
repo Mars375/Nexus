@@ -27,7 +27,7 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
   const goneHeading = useRef<HTMLHeadingElement>(null)
   const stuck = useRef(true)
   const fromBottom = useRef(0)
-  const seen = useRef({ openings: 0, prepends: 0, length: 0 })
+  const seen = useRef({ openings: 0, prepends: 0, tails: 0 })
   const isAtBottom = useCallback(() => {
     const el = scroller.current
     return !el || el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX
@@ -37,11 +37,12 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
   const busy = state.busy
   const now = useNow(30_000)
 
-  // Scroll follows real changes only, never animated: opening, older page, new messages at the end.
+  // Scroll follows real changes only, never animated: opening, older page, live messages at the end.
+  // A page asked by « Messages suivants » never moves the reader: it is read from where they are.
   useLayoutEffect(() => {
     const el = scroller.current
     const before = seen.current
-    seen.current = { openings: state.openings, prepends: state.prepends, length: state.messages.length }
+    seen.current = { openings: state.openings, prepends: state.prepends, tails: state.tails }
     if (!el) return
     if (state.openings !== before.openings) {
       if (state.highlight && found.current) {
@@ -57,10 +58,10 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
       }
     } else if (state.prepends !== before.prepends) {
       el.scrollTop = el.scrollHeight - fromBottom.current
-    } else if (state.messages.length > before.length && stuck.current) {
+    } else if (state.tails !== before.tails && stuck.current) {
       el.scrollTop = el.scrollHeight
     }
-  }, [state.openings, state.prepends, state.messages.length, state.highlight, state.cursorLost, anchor, isAtBottom])
+  }, [state.openings, state.prepends, state.tails, state.highlight, state.cursorLost, anchor, isAtBottom])
 
   // A thread gone while Loïc reads it: focus moves to the notice that replaces it.
   useLayoutEffect(() => {

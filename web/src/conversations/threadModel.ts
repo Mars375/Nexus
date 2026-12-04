@@ -29,6 +29,8 @@ export type ThreadState = {
   /** Bumped on each opening and each prepend: the view adjusts its scroll once per change. */
   openings: number
   prepends: number
+  /** Bumped when the live tail adds messages: only these pull a reader at the bottom down. */
+  tails: number
 }
 
 export type Action =
@@ -45,7 +47,7 @@ export type Action =
 export const INITIAL: ThreadState = {
   status: 'idle', conversation: null, messages: [], moreBefore: false, moreAfter: false, knownCount: null,
   added: 0, highlight: null, anchorMissing: false, countChanged: false, unseen: 0, stale: null,
-  busy: null, cursorLost: false, openings: 0, prepends: 0,
+  busy: null, cursorLost: false, openings: 0, prepends: 0, tails: 0,
 }
 
 /** A quiet tail that changes a field of the conversation (title, absence, branch…) is not quiet. */
@@ -88,6 +90,7 @@ export function reduce(state: ThreadState, action: Action): ThreadState {
         anchorMissing: anchor !== null && first !== anchor,
         openings: state.openings + 1,
         prepends: state.prepends,
+        tails: state.tails,
       }
     }
     case 'prepended': {
@@ -119,6 +122,7 @@ export function reduce(state: ThreadState, action: Action): ThreadState {
         conversation: page.conversation, knownCount: end.knownCount, added,
         countChanged: state.countChanged || countChanged,
         unseen: action.atBottom ? state.unseen : state.unseen + newer.length, stale: null,
+        tails: newer.length > 0 ? state.tails + 1 : state.tails,
       }
     }
     case 'loading':
@@ -130,8 +134,8 @@ export function reduce(state: ThreadState, action: Action): ThreadState {
     case 'seen':
       return state.unseen === 0 ? state : { ...state, unseen: 0 }
     case 'gone':
-      return { ...INITIAL, status: 'gone', openings: state.openings, prepends: state.prepends }
+      return { ...INITIAL, status: 'gone', openings: state.openings, prepends: state.prepends, tails: state.tails }
     case 'reset':
-      return { ...INITIAL, openings: state.openings, prepends: state.prepends }
+      return { ...INITIAL, openings: state.openings, prepends: state.prepends, tails: state.tails }
   }
 }
