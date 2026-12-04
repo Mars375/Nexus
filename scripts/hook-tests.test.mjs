@@ -67,15 +67,19 @@ function repo(files) {
   return { root, env };
 }
 
+let lastArgCounts = [];  // how many arguments each stub call received, in order
+
 function run(files, env = {}) {
   const { root, env: clean } = repo(files);
   try {
     const bin = join(root, ".stub-bin");
     const log = join(root, ".runs.log");
+    const counts = join(root, ".argc.log");
     mkdirSync(bin);
     for (const name of ["pnpm", "uv", "node"]) {
-      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log.replaceAll("\\", "/")}"\n`,
-        { mode: 0o755 });
+      const out = (path) => path.replaceAll("\\", "/");
+      writeFileSync(join(bin, name),
+        `#!/bin/sh\necho "${name} $*" >> "${out(log)}"\necho "$#" >> "${out(counts)}"\n`, { mode: 0o755 });
     }
     const result = spawnSync(sh, ["scripts/hook-tests.sh"], {
       cwd: root,
@@ -83,6 +87,7 @@ function run(files, env = {}) {
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
+    lastArgCounts = existsSync(counts) ? readFileSync(counts, "utf8").trim().split("\n") : [];
     return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -154,6 +159,20 @@ test("a staged server test file runs itself", { skip }, () => {
 
 test("a deleted server test file is never handed to pytest", { skip }, () => {
   assert.deepEqual(run({ "server/tests/test_other.py": null }), []);
+});
+
+test("a package initializer runs the tests that name its package", { skip }, () => {
+  assert.deepEqual(run({ "server/src/nexus/clock/__init__.py": "x = 1\n" }), [
+    "uv run --directory server pytest -q tests/test_clock.py",
+  ]);
+});
+
+test("a web path with a space stays one argument", { skip }, () => {
+  assert.deepEqual(run({ "web/src/My Panel.tsx": "export const p = 1\n" }), [
+    "pnpm typecheck",
+    "pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests src/My Panel.tsx",
+  ]);
+  assert.deepEqual(lastArgCounts, ["1", "7"]);  // `src/My Panel.tsx` is one argument
 });
 
 test("a module no test names runs nothing, CI covers it", { skip }, () => {

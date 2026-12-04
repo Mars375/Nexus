@@ -36,9 +36,12 @@ if echo "$staged" | grep -qE '^web/(src/test-setup\.ts|vite\.config|vitest|packa
 then
   (cd web && pnpm exec vitest run --maxWorkers=2)
 elif [ -n "$web_src" ]; then
-  # shellcheck disable=SC2086
-  (cd web && pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests \
-    $(echo "$web_src" | sed 's#^web/##'))
+  # One argument per path, spaces included.
+  set --
+  while IFS= read -r file; do set -- "$@" "${file#web/}"; done <<EOF
+$web_src
+EOF
+  (cd web && pnpm exec vitest related --run --maxWorkers=2 --passWithNoTests "$@")
 fi
 
 # Server: a shared fixture, a migration or the dependencies change what every test sees: full
@@ -56,7 +59,8 @@ if [ -n "$server_py" ]; then
       server/tests/test_*) [ -f "$file" ] && tests="$tests $file" ;;
     esac
     stem=$(basename "$file" .py)
-    [ "$stem" = "__init__" ] && continue
+    # A package initializer is imported under its package's name.
+    [ "$stem" = "__init__" ] && stem=$(basename "$(dirname "$file")")
     for found in $(grep -lw -- "$stem" server/tests/test_*.py 2>/dev/null || true); do
       tests="$tests $found"
     done
