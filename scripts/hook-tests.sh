@@ -4,8 +4,9 @@
 # Tested by scripts/hook-tests.test.mjs.
 set -e
 
-# Every staged path, deletions included: a deleted module breaks what still imports it.
-staged=$(git diff --cached --name-only)
+# Every staged path, deletions included: a deleted module breaks what still imports it. A
+# rename counts as both paths: its old name is what the tests still import.
+staged=$(git diff --cached --name-only --no-renames)
 # Only paths that still exist are handed to a test runner.
 present=$(git diff --cached --name-only --diff-filter=ACMR)
 

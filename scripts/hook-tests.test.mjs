@@ -45,6 +45,8 @@ function repo(files) {
   for (const [path, body] of Object.entries(files)) {
     if (body === null) {
       git("rm", "-q", path);
+    } else if (typeof body === "object") {
+      git("mv", path, body.mv);
     } else {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), body);
@@ -108,6 +110,12 @@ test("a server module runs the test files that name it", { skip }, () => {
 
 test("a deleted server module still runs the tests that name it", { skip }, () => {
   assert.deepEqual(run({ "server/src/nexus/clock.py": null }), [
+    "uv run --directory server pytest -q tests/test_clock.py",
+  ]);
+});
+
+test("a renamed server module still runs the tests that name its old name", { skip }, () => {
+  assert.deepEqual(run({ "server/src/nexus/clock.py": { mv: "server/src/nexus/clock2.py" } }), [
     "uv run --directory server pytest -q tests/test_clock.py",
   ]);
 });
