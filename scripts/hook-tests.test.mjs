@@ -134,6 +134,16 @@ test("a renamed server module still runs the tests that name its old name", { sk
   ]);
 });
 
+test("a staged server test file runs itself", { skip }, () => {
+  assert.deepEqual(run({ "server/tests/test_other.py": "# changed\n" }), [
+    "uv run --directory server pytest -q tests/test_other.py",
+  ]);
+});
+
+test("a deleted server test file is never handed to pytest", { skip }, () => {
+  assert.deepEqual(run({ "server/tests/test_other.py": null }), []);
+});
+
 test("a module no test names runs nothing, CI covers it", { skip }, () => {
   assert.deepEqual(run({ "server/src/nexus/unused.py": "y = 2\n" }), []);
 });
