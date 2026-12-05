@@ -491,8 +491,8 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [x] Code de `hermes_rules.py`.
 
 ### Tâche 6 — Écriture multi-sessions
-- [ ] Tests : `write_groups` écrit deux sessions et le curseur (`last_row_id`, `window_from_id`, `channel`) en une transaction ; une erreur au deuxième groupe ne laisse rien (ni message ni curseur). Les tests existants de `write_batch` passent sans changement.
-- [ ] Code de `state.py` et `store.py` (§6).
+- [x] Tests : `write_groups` écrit deux sessions et le curseur (`last_row_id`, `window_from_id`, `channel`) en une transaction ; une erreur au deuxième groupe ne laisse rien (ni message ni curseur). Les tests existants de `write_batch` passent sans changement.
+- [x] Code de `state.py` et `store.py` (§6).
 
 ### Tâche 7 — Pilote de passe
 - [ ] Tests dans `test_conversations_hermes_ingest.py` : cas 25 à 38 (dont 33 bis), et au niveau de la passe :
