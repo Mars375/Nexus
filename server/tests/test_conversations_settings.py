@@ -162,3 +162,12 @@ def test_hermes_sources_given_directly_are_checked_too(tmp_path, value):
 
 def test_the_admitted_hermes_sources_are_cli_only():
     assert config.HERMES_SOURCES_ADMITTED == ("cli",)
+
+
+def test_the_default_stays_cli_when_the_admitted_list_grows(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "HERMES_SOURCES_ADMITTED", ("acp", "cli"))
+    monkeypatch.setenv("NEXUS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NEXUS_CONV_HERMES_SOURCES", raising=False)
+
+    assert Settings.from_env().conv_hermes_sources == ("cli",)
+    assert Settings(data_dir=tmp_path).conv_hermes_sources == ("cli",)

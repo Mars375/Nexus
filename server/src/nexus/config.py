@@ -71,6 +71,8 @@ _HERMES_PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # Only `cli` for now: the 70-character ids of the others are masked in a provenance reference,
 # and only they hold duplicated rows. Opening another one takes a PR with a survey.
 HERMES_SOURCES_ADMITTED: tuple[str, ...] = ("cli",)
+# The default stays `cli` even once the admitted list grows: opening a source is a choice.
+HERMES_SOURCES_DEFAULT: tuple[str, ...] = ("cli",)
 _HERMES_SOURCES_MAX = 8
 _HERMES_SOURCES_MESSAGE = (
     "NEXUS_CONV_HERMES_SOURCES : liste de sources Hermes séparées par des virgules ; "
@@ -190,7 +192,7 @@ def _env_hermes_sources() -> tuple[str, ...]:
     sources, merged and sorted. Any other value is refused with a fixed message (ADR-006)."""
     raw = (os.environ.get("NEXUS_CONV_HERMES_SOURCES") or "").strip()
     if not raw:
-        return HERMES_SOURCES_ADMITTED
+        return HERMES_SOURCES_DEFAULT
     items = [item.strip() for item in raw.split(",")]
     if len(items) > _HERMES_SOURCES_MAX or any(i not in HERMES_SOURCES_ADMITTED for i in items):
         raise ValueError(_HERMES_SOURCES_MESSAGE)
@@ -243,7 +245,7 @@ class Settings:
     conv_claude_root: Path | None = None
     conv_codex_root: Path | None = None
     conv_hermes_db: Path | None = None
-    conv_hermes_sources: tuple[str, ...] = HERMES_SOURCES_ADMITTED
+    conv_hermes_sources: tuple[str, ...] = HERMES_SOURCES_DEFAULT
     conv_poll_seconds: int = 60
     conv_since_days: int = 31
     conv_retention_days: int = 31
