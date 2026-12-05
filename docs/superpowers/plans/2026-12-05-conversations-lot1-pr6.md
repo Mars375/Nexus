@@ -475,16 +475,16 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [x] Code de `read_hermes.py` : `check_companions`, `connect` (gestionnaire de contexte), `check_schema` et les constantes SQL. **Si le cas 1 échoue sur `state.db` ou le `-wal`, s'arrêter (§15.2) : Hermes est reporté.**
 
 ### Tâche 3 — Extraction pure
-- [ ] Tests dans `test_conversations_hermes_parse.py`, sur `parse_row` seul (tuples construits à la main) :
+- [x] Tests dans `test_conversations_hermes_parse.py`, sur `parse_row` seul (tuples construits à la main) :
   - cas 20 ;
   - cas 21 pour le masquage et la coupe à 16 000 (la borne de 65 536 est du SQL : tâche 4) ;
   - cas 22 pour `field` et `old` (l'avance du curseur : tâche 7) ;
   - cas 23 et 24.
-- [ ] Code de `parse_hermes.py`.
+- [x] Code de `parse_hermes.py`.
 
 ### Tâche 4 — Filtres SQL et lots
-- [ ] Tests (même fichier, sur la fixture) : cas 12 à 19, la borne de 65 536 caractères du cas 21, `fetch` borné par `max_rows` et `max_bytes` et qui rend `exhausted`, et le décodage ASCII de `present_sessions` (P13).
-- [ ] Code : `fetch`, `max_id`, `window_start_id` et `present_sessions` dans `read_hermes.py`.
+- [x] Tests (même fichier, sur la fixture) : cas 12 à 19, la borne de 65 536 caractères du cas 21, `fetch` borné par `max_rows` et `max_bytes` et qui rend `exhausted`, et le décodage ASCII de `present_sessions` (P13).
+- [x] Code : `fetch`, `max_id`, `window_start_id` et `present_sessions` dans `read_hermes.py`.
 
 ### Tâche 5 — Plan du curseur
 - [x] Tests purs de `plan_hermes` : nouveau départ (fenêtre vide ou non), suite, rattrapage, fenêtre rétrécie, empreinte changée, `file_id` changé, `max_id` en recul, `window_from_id` nul.
@@ -554,3 +554,10 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - `min(id) WHERE timestamp >= ?` sans jointure : 2,3 s de parcours de la base vivante à chaque passe (P3).
 - Admettre les six sources relevées dans `NEXUS_CONV_HERMES_SOURCES` : leurs ids de 70 caractères sont masqués dans une référence, et elles ont des doublons (P6).
 - Suivre `sessions.transcript_revision` pour relire une session réécrite : il faudrait un curseur par session, pour 5 sessions `cron` vues et aucune `cli` (limite connue).
+
+## 13. Écarts d'exécution (implémenteur, 2026-12-05)
+
+- Fixture : `tests/hermes_db_support.py`, pas `tests/hermes_support.py`, qui existe déjà (support de l'adaptateur Hermes, PR #181).
+- `fetch`, `max_id`, `window_start_id` et `present_sessions` ont été écrits avec la tâche 2 (même module) ; leurs tests de la tâche 4 sont donc passés verts du premier coup.
+- `SessionMeta.channel` et les champs Hermes de `CursorWrite` (`last_row_id`, `window_from_id`, `covered_since` facultatif) sont entrés avec la tâche 3, dont `parse_hermes` a besoin.
+- `parse_row` prend un cache `metas` (titre et dossier masqués une fois par session et par passe) ; un rôle hors liste blanche donne `field`.
