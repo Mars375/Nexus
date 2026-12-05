@@ -123,3 +123,42 @@ def test_an_empty_numeric_env_value_means_the_default(monkeypatch, tmp_path):
     monkeypatch.setenv("NEXUS_CONV_RETENTION_DAYS", "45")
     s = Settings.from_env()
     assert (s.conv_since_days, s.conv_retention_days) == (45, 45)
+
+
+# Hermes sources (plan PR 6, P6): only `cli` is admitted for now, by a closed list.
+
+
+def test_hermes_sources_default_to_cli(monkeypatch, tmp_path):
+    assert Settings(data_dir=tmp_path).conv_hermes_sources == ("cli",)
+    monkeypatch.setenv("NEXUS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("NEXUS_CONV_HERMES_SOURCES", raising=False)
+    assert Settings.from_env().conv_hermes_sources == ("cli",)
+
+
+@pytest.mark.parametrize("value", ["", "   ", "cli", " cli ", "cli,cli", "cli , cli"])
+def test_hermes_sources_admit_cli_blank_and_duplicates(monkeypatch, tmp_path, value):
+    monkeypatch.setenv("NEXUS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NEXUS_CONV_HERMES_SOURCES", value)
+
+    assert Settings.from_env().conv_hermes_sources == ("cli",)
+
+
+def test_hermes_sources_outside_the_list_are_refused_without_echo(monkeypatch, tmp_path):
+    monkeypatch.setenv("NEXUS_DATA_DIR", str(tmp_path))
+    values = ("acp", "CLI", "cli,", ",", ",cli", "cli,telegram", "cli,acp", ",".join(["x"] * 9))
+
+    messages = {env_message(monkeypatch, "NEXUS_CONV_HERMES_SOURCES", v) for v in values}
+
+    assert messages == {config._HERMES_SOURCES_MESSAGE}
+    assert "NEXUS_CONV_HERMES_SOURCES" in config._HERMES_SOURCES_MESSAGE
+    for word in ("acp", "CLI", "telegram", "x,"):
+        assert word not in config._HERMES_SOURCES_MESSAGE
+
+
+@pytest.mark.parametrize("value", [(), ("acp",), ("cli", "acp"), "cli", ("CLI",), (1,)])
+def test_hermes_sources_given_directly_are_checked_too(tmp_path, value):
+    assert message_of(conv_hermes_sources=value) == config._HERMES_SOURCES_MESSAGE
+
+
+def test_the_admitted_hermes_sources_are_cli_only():
+    assert config.HERMES_SOURCES_ADMITTED == ("cli",)
