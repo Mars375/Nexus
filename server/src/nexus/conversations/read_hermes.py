@@ -107,7 +107,10 @@ def connect(root: paths.Root) -> Iterator[sqlite3.Connection]:
         conn.text_factory = bytes
         conn.execute("PRAGMA query_only=ON")
         conn.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_MS)}")
-        info = os.lstat(root.path)
+        try:
+            info = os.lstat(root.path)
+        except OSError:  # gone or unreadable since the checks: same refusal, never raised out
+            raise paths.SourceRefused("root_substituted") from None
         if (info.st_dev, info.st_ino) != root.ident or info.st_nlink != 1:
             raise paths.SourceRefused("root_substituted")
         yield conn

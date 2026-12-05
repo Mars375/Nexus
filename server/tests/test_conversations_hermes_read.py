@@ -147,6 +147,20 @@ def test_an_identity_changed_before_the_connection_is_refused(tmp_path, monkeypa
     assert refused.value.code == "root_substituted"
 
 
+def test_a_base_gone_right_after_the_connection_is_refused_not_raised(tmp_path, monkeypatch):
+    base = HermesDb(tmp_path)
+    root = root_of(base)
+
+    def gone(path, *args, **kwargs):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(read_hermes.os, "lstat", gone)
+    with pytest.raises(paths.SourceRefused) as refused, read_hermes.connect(root):
+        pass
+
+    assert refused.value.code == "root_substituted"
+
+
 def traced(monkeypatch) -> list[str]:
     statements: list[str] = []
     real = sqlite3.connect
