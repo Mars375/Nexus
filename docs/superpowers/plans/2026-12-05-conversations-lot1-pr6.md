@@ -23,7 +23,7 @@ Légende :
 - [ ] Les PR 1 à 5 sont fusionnées sur `master` (dernier commit vu : `5a8f7a1`, PR 5).
 - [ ] Branche `feat/204-conversations-hermes`, partie de `master` à jour. Le corps de la PR porte `Refs #204` ; c'est `Closes #204` seulement si la PR 7 est déjà fusionnée.
 - [ ] Le cadrage §11 impose `architect` avant `implementer` (base vivante d'un autre outil). Ce plan tient lieu de passe `architect` ; le fil principal relit les décisions P1 à P14 avant de lancer l'implémentation.
-- [ ] La condition d'arrêt du §15.2 tient : si le test de la tâche 2 montre que `mode=ro` modifie `state.db` ou fait grossir son `-wal`, on s'arrête et Hermes est reporté.
+- [x] La condition d'arrêt du §15.2 tient : si le test de la tâche 2 montre que `mode=ro` modifie `state.db` ou fait grossir son `-wal`, on s'arrête et Hermes est reporté.
 
 ## 1. Relevé de la vraie base (2026-12-05) **[relevé]**
 
@@ -452,18 +452,18 @@ Tests changés par construction (comme à la PR 3) :
 Chaque tâche finit par `uv run --directory server pytest tests/test_conversations_*.py -q` vert et un commit. Le hook n'exécute que les tests liés.
 
 ### Tâche 1 — Réglage des sources Hermes
-- [ ] Tests dans `test_conversations_settings.py` : défaut `("cli",)` ; vide et blancs = défaut ; `cli,cli` → `("cli",)` ; `acp`, `CLI`, `cli,`, `,`, `cli,telegram`, `cli,acp` et `x` × 9 refusés avec **le même** message, qui nomme la variable et ne contient aucune des valeurs reçues ; `Settings(conv_hermes_sources=())` et `("acp",)` refusés.
-- [ ] Code dans `config.py` (§9).
+- [x] Tests dans `test_conversations_settings.py` : défaut `("cli",)` ; vide et blancs = défaut ; `cli,cli` → `("cli",)` ; `acp`, `CLI`, `cli,`, `,`, `cli,telegram`, `cli,acp` et `x` × 9 refusés avec **le même** message, qui nomme la variable et ne contient aucune des valeurs reçues ; `Settings(conv_hermes_sources=())` et `("acp",)` refusés.
+- [x] Code dans `config.py` (§9).
 
 ### Tâche 2 — Fausse base et lecture seule (condition d'arrêt du §15.2)
-- [ ] `tests/hermes_support.py`. `HermesDb(tmp_path)` crée `<tmp>/hermes/state.db` en WAL, avec les colonnes du §1 qu'on lit, les colonnes piégées du cas 9, `AUTOINCREMENT` et l'index `(session_id, timestamp)`. Il fournit :
+- [x] `tests/hermes_db_support.py` (écart : `tests/hermes_support.py` existe déjà, c'est le support de l'adaptateur Hermes de la PR #181 ; le nouveau fichier prend un autre nom). `HermesDb` y est tenu ouvert par défaut (`held=True`). `HermesDb(tmp_path)` crée `<tmp>/hermes/state.db` en WAL, avec les colonnes du §1 qu'on lit, les colonnes piégées du cas 9, `AUTOINCREMENT` et l'index `(session_id, timestamp)`. Il fournit :
   - `session(source="cli", chat_type=None, title=None, cwd=None, profile="default", archived=0, auto_archived=0, hidden=0) -> str`, dont l'id inventé suit la forme `cli` : `AAAAMMJJ_HHMMSS_<6 hex>`, tiré d'un compteur ;
   - `message(session, role, content, at, display_kind=None, summary=0, active=1, compacted=0) -> int` ;
   - `hold()`, un écrivain tenu ouvert ;
   - `release()` ;
   - `snapshot()`, qui rend les noms, le sha256 et le `mtime_ns` de `state.db`, et la taille du `-wal` ;
   - `fake_secret()`, repris de `conversations_support`.
-- [ ] Tests rouges dans `test_conversations_hermes_read.py`, **au niveau des fonctions de lecture seulement** (aucune passe n'existe encore) :
+- [x] Tests rouges dans `test_conversations_hermes_read.py`, **au niveau des fonctions de lecture seulement** (aucune passe n'existe encore) :
   - cas 1 : `check_companions`, `connect`, un `SELECT count(*) FROM messages`, puis la fermeture, sous un écrivain tenu ouvert ; même `snapshot()` avant et après ;
   - cas 2 et 3 : `check_companions` rend `hermes_idle`, et le dossier ne change pas ;
   - cas 4 : `check_root` et `check_companions` ;
@@ -472,7 +472,7 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
   - cas 7 restreint à `connect` + `check_schema` (la trace d'une passe entière vient à la tâche 7) ;
   - cas 8 : après la sortie de `connect` ;
   - cas 10 et 11 : `check_schema` rend faux. L'état `incompatible` et l'absence de constat sont vérifiés à la tâche 7.
-- [ ] Code de `read_hermes.py` : `check_companions`, `connect` (gestionnaire de contexte), `check_schema` et les constantes SQL. **Si le cas 1 échoue sur `state.db` ou le `-wal`, s'arrêter (§15.2) : Hermes est reporté.**
+- [x] Code de `read_hermes.py` : `check_companions`, `connect` (gestionnaire de contexte), `check_schema` et les constantes SQL. **Si le cas 1 échoue sur `state.db` ou le `-wal`, s'arrêter (§15.2) : Hermes est reporté.**
 
 ### Tâche 3 — Extraction pure
 - [ ] Tests dans `test_conversations_hermes_parse.py`, sur `parse_row` seul (tuples construits à la main) :
@@ -487,8 +487,8 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [ ] Code : `fetch`, `max_id`, `window_start_id` et `present_sessions` dans `read_hermes.py`.
 
 ### Tâche 5 — Plan du curseur
-- [ ] Tests purs de `plan_hermes` : nouveau départ (fenêtre vide ou non), suite, rattrapage, fenêtre rétrécie, empreinte changée, `file_id` changé, `max_id` en recul, `window_from_id` nul.
-- [ ] Code de `hermes_rules.py`.
+- [x] Tests purs de `plan_hermes` : nouveau départ (fenêtre vide ou non), suite, rattrapage, fenêtre rétrécie, empreinte changée, `file_id` changé, `max_id` en recul, `window_from_id` nul.
+- [x] Code de `hermes_rules.py`.
 
 ### Tâche 6 — Écriture multi-sessions
 - [ ] Tests : `write_groups` écrit deux sessions et le curseur (`last_row_id`, `window_from_id`, `channel`) en une transaction ; une erreur au deuxième groupe ne laisse rien (ni message ni curseur). Les tests existants de `write_batch` passent sans changement.
