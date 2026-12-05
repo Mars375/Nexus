@@ -514,16 +514,16 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [x] Test : cas 9 (colonnes piégées jamais dans `nexus.db`). Puis, après une passe sur des messages qui portent des secrets factices (corps, titre, `cwd`), ni les octets de `nexus.db` ni ceux de son `-wal` ne les contiennent, et `GET /api/conversations/search?q=ghp_` ne rend rien. Une sauvegarde faite ensuite ne contient aucun corps Hermes (le retrait de la PR 1 suffit déjà ; on le vérifie).
 
 ### Tâche 11 — Docs
-- [ ] `docs/INTEGRATIONS.md` §3, puce **Hermes** :
+- [x] `docs/INTEGRATIONS.md` §3, puce **Hermes** :
   - lecture seule de `NEXUS_CONV_HERMES_DB` (`state.db`), et seulement quand Hermes tourne (P1) ;
   - source `cli` seule (`NEXUS_CONV_HERMES_SOURCES`), en `dm` ou sans type, ni archivée (`archived`, `auto_archived`) ni cachée ;
   - messages `user` (`auteur non vérifié`) et `assistant` (`helios` pour `NEXUS_HERMES_PROFILE`, sinon `hermes`) ; sautés : outils, `session_meta`, `display_kind` non vide, résumés de compression, lignes remplacées ;
   - limites : réécritures en place et titre changé après le dernier message non suivis ; une session désarchivée n'est pas relue (désactiver puis réactiver la source la fait relire) ;
   - retirer la mention « Hermes (PR 6) à venir ».
-- [ ] `docs/SECURITY.md` §2 : Hermes en lecture seule (`mode=ro`, `query_only`, aucun `PRAGMA` d'écriture), connexion jamais ouverte quand le WAL manque, colonnes nommées sur deux tables.
-- [ ] `README.md` : la ligne des conversations cite `NEXUS_CONV_HERMES_SOURCES` (`cli` seul admis).
-- [ ] `docs/DATA-MODEL.md` (`conversation_cursors`) : pour Hermes, `head_sha256` garde l'empreinte de la liste des sources (P10).
-- [ ] Cadrage :
+- [x] `docs/SECURITY.md` §2 : Hermes en lecture seule (`mode=ro`, `query_only`, aucun `PRAGMA` d'écriture), connexion jamais ouverte quand le WAL manque, colonnes nommées sur deux tables.
+- [x] `README.md` : la ligne des conversations cite `NEXUS_CONV_HERMES_SOURCES` (`cli` seul admis).
+- [x] `docs/DATA-MODEL.md` (`conversation_cursors`) : pour Hermes, `head_sha256` garde l'empreinte de la liste des sources (P10).
+- [x] Cadrage :
   - §3.3 et §3.4 : chiffres du §1, `active`/`compacted`, forme des ids, `kanban` probable pour les runs de Nexus ;
   - §4.2 : forme relevée et règle de la PR 7 (P7) ;
   - §5.3 : P1, P4 et P5 ;
@@ -531,7 +531,7 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
   - §6.5 : P2 ;
   - §6.6 : P8, P9 et P11 ;
   - §16, nouvelle entrée « Plan de la PR 6 (2026-12-05) » avec P1 à P14.
-- [ ] `DECISIONS.md` : addendum d'ADR-025 D8 (2026-12-05), « choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 », qui résume P1, P2, P6, P8 et P11.
+- [x] `DECISIONS.md` : addendum d'ADR-025 D8 (2026-12-05), « choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 », qui résume P1, P2, P6, P8 et P11.
 
 ### Tâche 12 — Vérifications finales
 - [ ] `pnpm test`, `pnpm lint`, `pnpm --dir web build`, `pnpm check:size`.
