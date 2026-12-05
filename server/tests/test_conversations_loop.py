@@ -14,7 +14,7 @@ from conversations_support import recording, under
 
 from nexus import app as app_module
 from nexus.app import create_app
-from nexus.conversations import loop, store
+from nexus.conversations import ingest_hermes, loop, store
 from nexus.conversations.loop import Conversations
 
 
@@ -54,6 +54,27 @@ def test_with_a_root_a_tick_reads_the_sessions(db, root):
 
     assert db.scalar("SELECT count(*) FROM conversation_messages") == 3
     assert conv.state.status["claude-code"].state == "ok"
+
+
+def test_hermes_is_read_only_when_its_setting_is_set(db, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ingest_hermes, "hermes_pass",
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or
+                        ingest_hermes.SourceStatus())
+    Conversations(db.factory, db.settings).tick(NOW)
+    assert calls == []
+    hermes = tmp_path / "hermes" / "state.db"
+
+    conv = Conversations(db.factory, db.with_settings(conv_hermes_db=hermes,
+                                                      hermes_profile="mnema"))
+    conv.tick(NOW)
+
+    (args, kwargs), = calls
+    assert args[1] == hermes
+    assert (kwargs["sources"], kwargs["helios_profile"]) == (("cli",), "mnema")
+    assert "hermes" in conv.state.status
+    assert "hermes" not in conv.disabled
+    assert "hermes" in Conversations(db.factory, db.settings).disabled
 
 
 def test_the_lifespan_creates_the_loop_and_runs_no_pass_at_startup(settings, root):

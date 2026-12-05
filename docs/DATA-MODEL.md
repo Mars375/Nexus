@@ -153,7 +153,7 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 | `redacted` | le scanner a masqué au moins une valeur |
 | `model` | Claude `message.model`, sinon nul |
 
-L'avancement de la lecture de chaque fichier source vit dans `conversation_cursors`, jamais exposée par l'API.
+L'avancement de la lecture de chaque fichier source vit dans `conversation_cursors`, jamais exposée par l'API. Pour Hermes, une seule ligne (`path_key = state.db`) : `last_row_id` et `window_from_id` bornent l'intervalle de `messages.id` couvert, `file_id` est l'identité de `state.db`, et `head_sha256` garde l'empreinte de la liste des sources lues (`NEXUS_CONV_HERMES_SOURCES`) : une autre empreinte fait relire la fenêtre.
 
 ### 2.9 Artifact / Evidence — native (référence)
 

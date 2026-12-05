@@ -10,8 +10,9 @@ from claude_sessions_support import NOW, encode, migrated, user, write_session
 from codex_sessions_support import exchange, session_meta, write_rollout
 from conversations_api_support import enabled_settings, seed
 from conversations_support import fake_secret
+from hermes_db_support import HermesDb
 
-from nexus.conversations import ingest, ingest_codex, sources_view
+from nexus.conversations import ingest, ingest_codex, ingest_hermes, sources_view
 from nexus.conversations.cursor_rules import Policy
 from nexus.conversations.state import ProcessState, SourceStatus
 
@@ -96,12 +97,44 @@ def test_states_from_the_code_are_shown_as_they_are(tmp_path, state, code):
         assert (found["message"] is None) == (code is None)
 
 
-def test_a_hermes_setting_is_disabled_until_its_reader_ships(tmp_path):
-    with app_with(tmp_path, conv_hermes_db=tmp_path / "state.db") as client:
+def test_a_hermes_setting_shows_the_source_pending_then_read(tmp_path):
+    base = HermesDb(tmp_path)
+    session = base.session()
+    base.message(session, "user", "question", NOW - timedelta(hours=1))
+    base.message(session, "assistant", "réponse", NOW - timedelta(minutes=59))
+    try:
+        with app_with(tmp_path, conv_hermes_db=base.path) as client:
+            hermes = sources(client)["hermes"]
+            assert (hermes["enabled"], hermes["state"], hermes["code"]) == (True, "pending",
+                                                                            None)
+            client.app.state.conversations.tick(NOW)
+            res = client.get("/api/conversation-sources")
+            hermes = sources(client)["hermes"]
+            assert (hermes["state"], hermes["code"]) == ("ok", None)
+            assert (hermes["conversations"], hermes["messages"]) == (1, 2)
+            assert (hermes["files_read"], hermes["messages_written"]) == (1, 2)
+            for leak in (str(tmp_path), tmp_path.name, "state.db", session):
+                assert leak not in res.text, leak
+    finally:
+        base.release()
+
+
+def test_an_incompatible_hermes_is_shown_as_it_is(tmp_path):
+    with app_with(tmp_path, conv_hermes_db=tmp_path / "hermes" / "state.db") as client:
+        status_of(client)["hermes"] = SourceStatus(state="incompatible", code="schema_columns",
+                                                   last_pass_at=NOW)
         hermes = sources(client)["hermes"]
-        assert (hermes["enabled"], hermes["state"], hermes["code"]) == (False, "disabled",
-                                                                        "reader_not_shipped")
-        assert hermes["message"]
+        assert (hermes["state"], hermes["code"]) == ("incompatible", "schema_columns")
+        assert hermes["message"].startswith("base Hermes incompatible")
+
+
+def test_the_reader_not_shipped_code_is_gone():
+    assert "reader_not_shipped" not in sources_view.KNOWN_CODES
+    assert "reader_not_shipped" not in sources_view.MESSAGES
+    assert set(ingest_hermes.CODES) <= sources_view.KNOWN_CODES
+    for code in ("hermes_idle", "companion_refused", "hermes_open", "schema_columns",
+                 "hermes_busy", "hermes_error"):
+        assert sources_view.MESSAGES[code], code
 
 
 def test_unknown_codes_fold_into_other(tmp_path):
