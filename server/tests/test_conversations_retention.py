@@ -133,21 +133,25 @@ def test_a_set_but_refused_source_is_never_purged(db, root):
     assert count(db) == 4 and count(db, "conversation_cursors") == 1
 
 
-def test_hermes_settings_are_ignored_neither_read_nor_purged(db, tmp_path):
+def test_a_hermes_base_without_wal_files_is_not_opened_and_marks_nothing_absent(db, tmp_path):
     hermes = tmp_path / ".hermes" / "state.db"
     hermes.parent.mkdir(parents=True)
-    hermes.write_bytes(b"")
+    hermes.write_bytes(b"")  # no -wal nor -shm: Hermes is not running
     with db.engine.begin() as conn:
         conn.exec_driver_sql(
             "INSERT INTO conversations (source, external_id, message_count, measured_at) "
             "VALUES ('hermes', 's', 0, ?)", (NOW.isoformat(),))
 
     with recording() as events:
-        conversations(db, conv_hermes_db=hermes).tick(NOW)
-        conversations(db).tick(NOW + timedelta(days=2))  # Hermes unset: still not purged
+        conv = conversations(db, conv_hermes_db=hermes)
+        conv.tick(NOW)
+        conv.tick(NOW + timedelta(days=2))
 
+    assert (conv.state.status["hermes"].state, conv.state.status["hermes"].code) == (
+        "unavailable", "hermes_idle")
     assert not under(events, hermes.parent)
-    assert count(db, "conversations") == 1
+    assert sorted(p.name for p in hermes.parent.iterdir()) == ["state.db"]
+    assert db.rows("SELECT missing_since FROM conversations") == [(None,)]
 
 
 def test_messages_past_the_retention_are_deleted_and_counts_recomputed(db, root):
@@ -357,7 +361,7 @@ def test_a_purge_stopped_after_its_first_deletion_has_moved_covered_since(db, ro
     assert count(db) == 601
 
 
-def test_a_purge_leaves_hermes_rows_alone_until_their_reader_lands(db):
+def test_a_purge_treats_hermes_rows_like_those_of_the_other_sources(db):
     old = (NOW - timedelta(days=40)).isoformat()
     with db.engine.begin() as conn:
         conn.exec_driver_sql(
@@ -365,21 +369,20 @@ def test_a_purge_leaves_hermes_rows_alone_until_their_reader_lands(db):
             "measured_at) VALUES ('hermes', 's', 1, ?, ?)", (old, old))
         conn.exec_driver_sql(
             "INSERT INTO conversation_messages (conversation_id, external_id, role, author, at, "
-            "body, truncated, redacted) VALUES (1, 'm', 'user', 'loic', ?, 'ancien', 0, 0)",
+            "body, truncated, redacted) VALUES (1, '7', 'user', 'unknown', ?, 'ancien', 0, 0)",
             (old,))
         conn.exec_driver_sql(
             "INSERT INTO conversation_cursors (source, path_key, byte_offset, covered_since, "
             "state, updated_at) VALUES ('hermes', 'k', 0, ?, 'ok', ?)", (old, old))
-    tables = ("conversations", "conversation_messages", "conversation_cursors")
-    before = [db.rows(f"SELECT * FROM {table}") for table in tables]
     state = conversations(db).state
-    state.listed["hermes"] = frozenset()  # a listing that would name no Hermes row
+    state.listed["hermes"] = frozenset()  # a pass that read the base and named no file
 
     result = retention.purge(db.factory, now=NOW, retention_days=31, disabled=frozenset(),
                              state=state, stopping=threading.Event())
 
     assert result.complete
-    assert [db.rows(f"SELECT * FROM {table}") for table in tables] == before
+    for table in ("conversations", "conversation_messages", "conversation_cursors"):
+        assert count(db, table) == 0, table
 
 
 def test_a_stop_between_two_batches_of_stale_cursors_ends_the_purge(db):
