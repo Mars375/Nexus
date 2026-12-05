@@ -511,7 +511,7 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [x] `test_provenance_contract.py` passe sans changement (aucune route nouvelle).
 
 ### Tâche 10 — Masquage de bout en bout
-- [ ] Test : cas 9 (colonnes piégées jamais dans `nexus.db`). Puis, après une passe sur des messages qui portent des secrets factices (corps, titre, `cwd`), ni les octets de `nexus.db` ni ceux de son `-wal` ne les contiennent, et `GET /api/conversations/search?q=ghp_` ne rend rien. Une sauvegarde faite ensuite ne contient aucun corps Hermes (le retrait de la PR 1 suffit déjà ; on le vérifie).
+- [x] Test : cas 9 (colonnes piégées jamais dans `nexus.db`). Puis, après une passe sur des messages qui portent des secrets factices (corps, titre, `cwd`), ni les octets de `nexus.db` ni ceux de son `-wal` ne les contiennent, et `GET /api/conversations/search?q=ghp_` ne rend rien. Une sauvegarde faite ensuite ne contient aucun corps Hermes (le retrait de la PR 1 suffit déjà ; on le vérifie).
 
 ### Tâche 11 — Docs
 - [ ] `docs/INTEGRATIONS.md` §3, puce **Hermes** :
