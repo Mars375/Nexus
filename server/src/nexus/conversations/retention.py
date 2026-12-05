@@ -109,6 +109,22 @@ def _drop_source(factory, source: str, state, stopping, result) -> None:
     state.absent_passes.pop(source, None)
 
 
+def drop_source(factory: sessionmaker[Session], source: str, state: ProcessState,
+                stopping: threading.Event) -> PurgeResult:
+    """Every row and cursor of `source`, outside the daily purge (Hermes: a replaced base, P11).
+    Never raises a DB error; whatever was deleted raises `rebuild_pending`."""
+    result = PurgeResult()
+    try:
+        _drop_source(factory, source, state, stopping, result)
+    except _Stopped:
+        result.complete, result.code = False, "stopping"
+    except Exception as exc:  # noqa: BLE001 - logged by fixed code only (ADR-006)
+        result.complete, result.code = False, _code(exc)
+    if result.messages or result.conversations or result.cursors:
+        state.rebuild_pending = True
+    return result
+
+
 def _drop_missing(factory, now: datetime, state, stopping, result) -> None:
     cutoff = now.astimezone(UTC) - MISSING_GRACE
     # Only a source whose listing this very pass judged complete may lose a conversation: a
