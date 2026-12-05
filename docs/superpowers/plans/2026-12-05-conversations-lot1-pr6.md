@@ -506,9 +506,9 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - [x] Code : `READ_SOURCES` et la remontée de `window_from_id` dans `retention.py` ; `state.listed["hermes"]` dans `ingest_hermes.py`.
 
 ### Tâche 9 — Boucle, vue des sources, API
-- [ ] Tests : cas 44 à 46. Les deux tests d'API réécrits par construction. Dans `test_conversations_loop.py`, une passe avec Hermes réglé appelle le lecteur, et une passe sans réglage ne l'appelle pas.
-- [ ] Code de `loop.py` et `sources_view.py` (§8) ; `DISABLED_HELP` dans `vocabulary.ts` (et son test s'il cite le texte).
-- [ ] `test_provenance_contract.py` passe sans changement (aucune route nouvelle).
+- [x] Tests : cas 44 à 46. Les deux tests d'API réécrits par construction. Dans `test_conversations_loop.py`, une passe avec Hermes réglé appelle le lecteur, et une passe sans réglage ne l'appelle pas.
+- [x] Code de `loop.py` et `sources_view.py` (§8) ; `DISABLED_HELP` dans `vocabulary.ts` (et son test s'il cite le texte).
+- [x] `test_provenance_contract.py` passe sans changement (aucune route nouvelle).
 
 ### Tâche 10 — Masquage de bout en bout
 - [ ] Test : cas 9 (colonnes piégées jamais dans `nexus.db`). Puis, après une passe sur des messages qui portent des secrets factices (corps, titre, `cwd`), ni les octets de `nexus.db` ni ceux de son `-wal` ne les contiennent, et `GET /api/conversations/search?q=ghp_` ne rend rien. Une sauvegarde faite ensuite ne contient aucun corps Hermes (le retrait de la PR 1 suffit déjà ; on le vérifie).
@@ -563,3 +563,4 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
 - `parse_row` prend un cache `metas` (titre et dossier masqués une fois par session et par passe) ; un rôle hors liste blanche donne `field`.
 - Tâche 7 : les tests sont dans `test_conversations_hermes_ingest.py` (refus, SQL émis, curseur, budgets, arrêt, erreurs) et `test_conversations_hermes_window.py` (cas 30 à 34), avec les aides communes dans `tests/hermes_pass_support.py`. Le budget de messages se décompte par ligne lue (borne le travail même quand des lignes sont sautées). Le cas 37 tient la base par l'écrivain de la fixture lui-même en `locking_mode=EXCLUSIVE` : un second écrivain ne peut pas prendre le verrou exclusif tant que le premier tient le `-shm`. Une erreur SQLite autre qu'occupée avant la fin du contrôle du schéma donne `unavailable`, `hermes_open` ; après, `interrupted`, `hermes_error`. Sans lot écrit, le curseur n'est écrit que s'il change (aucune écriture dans `nexus.db` pour un Hermes calme).
 - Tâche 8 : `loop.py` (`disabled` avec Hermes, passe Hermes dans `_tick`) est entré ici plutôt qu'à la tâche 9, car le test réécrit de `test_conversations_retention.py` passe par `tick`. Le cas 43 côté purge est vérifié dans `test_conversations_hermes_purge.py` ; le masquage dans l'API sans réglage reste à la tâche 9.
+- Tâche 9 : les cas 45 et 46 sont dans `test_conversations_hermes_api.py` (passe réelle par `tick`, journaux contrôlés par `caplog`). `without_roots` (support des tests d'API) retire aussi `conv_hermes_db`. Le test web de `SourcesPanel` qui citait `reader_not_shipped` montre maintenant un Hermes désactivé sans code, et son aide cite `NEXUS_CONV_HERMES_DB`.

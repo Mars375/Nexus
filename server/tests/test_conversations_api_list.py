@@ -5,6 +5,7 @@ does not wait for an ingestion write."""
 import sqlite3
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -137,14 +138,16 @@ def test_a_source_without_setting_is_hidden_everywhere(client):
     assert ids(client.get("/api/conversations")) == [a]
 
 
-def test_hermes_rows_stay_hidden_until_its_reader_ships(client):
-    # A Hermes row cannot be ingested yet: written by hand to simulate one.
-    raw_sql(client, "INSERT INTO conversations (source, external_id, message_count, "
-            "last_message_at, measured_at) VALUES ('hermes', 'h1', 0, :at, :at)",
-            at="2026-11-27T12:00:00+00:00")
-    assert ids(client.get("/api/conversations")) == []
+def test_hermes_rows_are_hidden_without_their_setting_and_shown_with_it(client, tmp_path):
+    h = seed(client, source="hermes", session="20261105_143022_a1b2c3")
     assert ids(client.get("/api/conversations", params={"source": "hermes"})) == []
-    assert client.get("/api/conversations/nx-conv-1").status_code == 404
+    assert client.get(f"/api/conversations/{h}").status_code == 404
+    conversations = client.app.state.conversations
+    conversations.settings = replace(conversations.settings,
+                                     conv_hermes_db=tmp_path / "hermes" / "state.db")
+    assert ids(client.get("/api/conversations", params={"source": "hermes"})) == [h]
+    assert client.get(f"/api/conversations/{h}").json()["external_ref"] == (
+        "hermes-session:20261105_143022_a1b2c3")
 
 
 def test_missing_since_is_returned_and_listed(client):

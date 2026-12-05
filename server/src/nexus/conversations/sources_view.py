@@ -1,8 +1,8 @@
 """What `GET /api/conversation-sources` shows of each reader (ADR-025, PR 4; O2).
 
-States: `disabled` (no setting, or Hermes set before its reader ships: `reader_not_shipped`),
-`pending` (set, no pass since the start), then those of the code as they are (`ok`, `partial`,
-`degraded`, `unavailable`, `interrupted`). Codes are fixed words from an allow list; anything
+States: `disabled` (no setting), `pending` (set, no pass since the start), then those of the
+code as they are (`ok`, `partial`, `degraded`, `unavailable`, `interrupted`, and `incompatible`
+for a Hermes base whose columns changed). Codes are fixed words from an allow list; anything
 else is folded under `other`, so a future code (or a bug) never carries a value out. Messages
 come from a fixed French table. No path, root or session id is ever part of the view.
 """
@@ -13,7 +13,7 @@ from collections import Counter
 from datetime import datetime
 
 from nexus.config import Settings
-from nexus.conversations import ingest, ingest_codex, paths
+from nexus.conversations import ingest, ingest_codex, ingest_hermes, paths
 from nexus.conversations.models import SOURCES
 from nexus.conversations.state import SourceStatus
 
@@ -23,22 +23,31 @@ LISTING_CODES = frozenset({
     "level_dir_unreadable", "level_dir_is_link", "level_dir_outside", "file_unreadable",
     "file_is_link", "not_a_file", "file_hard_linked", "file_outside",
 })
-STATUS_CODES = frozenset(paths.MESSAGES) | {"db_busy", "db_error", "stopping",
-                                             "reader_not_shipped"}
-KNOWN_CODES = (LISTING_CODES | ingest.CODES | ingest_codex.CODES | STATUS_CODES
-               | {"recent", OTHER})
+STATUS_CODES = frozenset(paths.MESSAGES) | {"db_busy", "db_error", "stopping"}
+KNOWN_CODES = (LISTING_CODES | ingest.CODES | ingest_codex.CODES | ingest_hermes.CODES
+               | STATUS_CODES | {"recent", OTHER})
 MESSAGES = {
     **{code: text for code, text in paths.MESSAGES.items() if code.startswith("root_")},
     "substituted": paths.MESSAGES["substituted"],
     "db_busy": "passe interrompue : index occupé, reprise au tour suivant",
     "db_error": "passe interrompue : erreur de l'index des conversations",
     "stopping": "passe interrompue par l'arrêt du serveur",
-    "reader_not_shipped": "lecteur Hermes pas encore livré : réglage ignoré",
+    "hermes_idle": ("base Hermes au repos (Hermes arrêté, ou base hors WAL) : lue quand "
+                    "Hermes tourne"),
+    "companion_refused": ("fichier WAL de la base Hermes refusé : lien, point de jonction ou "
+                          "lien physique"),
+    "hermes_open": "base Hermes illisible : ouverture en lecture seule impossible",
+    "schema_columns": ("base Hermes incompatible : colonne attendue absente ou d'un autre "
+                       "type"),
+    "hermes_busy": "passe interrompue : base Hermes occupée, reprise au tour suivant",
+    "hermes_error": "passe interrompue : erreur de lecture de la base Hermes",
     OTHER: "code inconnu",
 }
-_STATES = frozenset({"ok", "partial", "degraded", "unavailable", "interrupted"})
-# Sources with a shipped reader, and the setting that turns each on.
-_READERS = {ingest.SOURCE: "conv_claude_root", ingest_codex.SOURCE: "conv_codex_root"}
+_STATES = frozenset({"ok", "partial", "degraded", "unavailable", "interrupted",
+                     "incompatible"})
+# Each reader, and the setting that turns it on.
+_READERS = {ingest.SOURCE: "conv_claude_root", ingest_codex.SOURCE: "conv_codex_root",
+            ingest_hermes.SOURCE: "conv_hermes_db"}
 
 
 def visible(settings: Settings) -> frozenset[str]:
@@ -67,8 +76,6 @@ def view(settings: Settings, status: dict[str, SourceStatus],
         code: str | None = None
         if source not in shown:
             state = "disabled"
-            if source == "hermes" and settings.conv_hermes_db is not None:
-                code = "reader_not_shipped"
         elif current is None:
             state = "pending"
         else:
