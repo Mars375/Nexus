@@ -563,3 +563,17 @@ Loïc qui a choisi ; il peut l'infirmer. Ce choix amende celui de Loïc du 2026-
 - **Raison :** le critère de sortie commande, pas la liste (ROADMAP : « les critères de sortie commandent, pas le calendrier ») ; ajouter des exécutants sans cadrage ni run réel élargirait ce qui agit sur les données de Loïc. C'est l'option la plus restreinte et la plus réversible : chaque report se lève par un cadrage puis une PR.
 - **Conséquences :** la Phase 3 (Conversations) s'ouvre (lot 1, #204, ADR-025). Réserves de la Phase 2 suivies dans #200, #201 et #207.
 - **Statut :** accepté.
+
+## ADR-027 — Conversations, lot 2 : un chat natif dans `nexus.db`, la passerelle Hermes en liste blanche (2026-12-07)
+
+- **Date :** 2026-12-07. Choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024) ; cadrage `docs/superpowers/specs/2026-12-06-conversations-lot2-design.md` (choix L1 à L22, confirmés par le fil principal).
+- **Contexte :** le lot 1 (ADR-025) lit des sessions locales dans un index purgeable. Le lot 2 ajoute le chat natif de Loïc avec Helios et la lecture des conversations Telegram de Helios. Un relevé du 2026-12-07 sur la passerelle en marche (formes et comptes seulement, aucun tour de modèle) a établi le contrat réel : `attach --json`, ticket dans les sous-protocoles, pas d'`Origin`, `session.create` canonique avec `request_id` comme clé d'idempotence.
+- **Décision :**
+  1. Le chat natif a ses tables (`chats`, `chat_messages`, migration `0012_chats`), vérité dans `nexus.db`, sauvegardée, sans purge automatique ; un seul message en cours par discussion.
+  2. Helios seul répond, par le WebSocket de la passerelle (ticket d'`attach`, jamais `--start` ni `--recover`), neuf méthodes en liste blanche, `client.capabilities` jamais envoyé ; le canal est éteint par défaut (`NEXUS_CHAT_HERMES_GATEWAY`).
+  3. Ce qui est stocké est ce qui est envoyé, masqué ; le clic de Loïc sur le texte exact est le go d'un envoi ; les routes du chat sont réservées aux humains.
+  4. Les conversations Telegram `dm` de Helios se lisent par le lecteur du lot 1, sur réglage, après un relevé ; `tui` n'est jamais admis.
+  5. Sept PR (0 à 6), chacune sur sa branche depuis `master` à jour ; la preuve réelle (un tour de Helios) est lancée par le fil principal, jamais par la CI.
+- **Raison :** c'est de la vérité (pas un cache), donc hors des purges ; la passerelle ne demande aucun secret durable à Nexus ; chaque pouvoir ajouté (envoyer, arrêter, lire Telegram) est borné, testé d'abord et réversible par un réglage.
+- **Conséquences :** nouvelle table de vérité à sauvegarder ; un tour perdu a des gestes de Loïc (Arrêter, Clore, Abandonner) ; les approbations de Hermes ne sont pas relayées dans ce lot (ADR-019 s'appliquera) ; la lecture Telegram porte les dettes P2, P3 et P6 du lot 1 comme travail testé.
+- **Statut :** accepté.

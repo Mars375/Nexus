@@ -1,0 +1,461 @@
+# Conversations, lot 2 : chat natif et passerelle Hermes (lire et envoyer)
+
+- Phase 3 (ROADMAP, « Conversations »), deuxième lot. Issue à ouvrir (PR 0). Suite du lot 1 (#204, ADR-025, cadrage `docs/superpowers/specs/2026-11-25-conversations-lot1-design.md`).
+- **Choix marqués (L1 à L22, §12) : choisis par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024), confirmés par le fil principal le 2026-12-07** (ADR-024 réserve la délégation au fil principal ; ce cadrage est rédigé par un subagent). Quand un choix touche aux données de Loïc ou à une dépense, on a pris l'option la plus restreinte et la plus réversible.
+- `CONTEXT.md` est absent à la racine du dépôt : les décisions viennent de `DECISIONS.md` (ADR-006, -012, -016, -018, -019, -020, -023 et son addendum D7, -024, -025, -026).
+- Lecture faite pour ce cadrage, **en lecture seule** : la documentation et le code de Hermes Agent v0.23.2 installé sur la machine (`%LOCALAPPDATA%\hermes\hermes-agent` : `website/docs/user-guide/features/api-server.md`, `website/docs/developer-guide/programmatic-integration.md`, `gateway-internals.md`, `gateway/AGENTS.md`, `tui_gateway/contracts/*.py`, `hermes_state_ids.py`, `hermes_cli/gateway_queue.py`) et les sorties `--help` de `hermes`, `hermes gateway`, `gateway attach|tickets|status|run|ensure|list` et `hermes send`. **Rien n'a été lancé d'autre** : ni `attach`, ni `ensure`, ni `tickets`, ni `send --list`, ni la passerelle, ni un modèle ; `state.db`, les fichiers `.env`, d'authentification et de jetons n'ont pas été ouverts. Ce qui n'a pas pu être établi par le code est marqué **non vérifié** et renvoyé au relevé de la PR 3 (§4.9).
+- Les exemples de ce document sont inventés.
+
+## 0. Ce que la lecture de Hermes a appris
+
+« La passerelle Hermes » (`hermes gateway`) est le processus de Hermes qui relie Helios aux messageries (Telegram, Discord, WhatsApp…) et qui sert aussi les clients locaux (TUI, application de bureau). Trois surfaces permettent à un programme de lui parler ; elles n'ont ni le même rôle ni le même risque :
+
+| Surface | Ce que c'est | Authentification | Constat |
+|---|---|---|---|
+| **WebSocket de la passerelle** (`ws://127.0.0.1:<port>/api/ws`, protocole `hermes-gateway-v1`, JSON-RPC) | le canal des clients locaux (TUI, bureau). Méthodes `runtime.describe`, `session.create`, `prompt.submit`, `prompt.receipt`, `session.transcript`, `session.interrupt`, `prompt.resolve_unknown`… | un **ticket à usage unique, valable 30 s**, imprimé par `hermes gateway attach --json` pour le seul processus appelant, jamais journalisé par Hermes ; exige une connexion depuis la boucle locale, **sans en-tête `Origin`** | aucun secret durable côté client. Mais le ticket d'`attach` porte la « pleine autorisation interactive » : `shell.exec`, `config.set`, `vault.*`, `cron.*`… sont joignables. D'où une **liste blanche de méthodes** côté Nexus (§4.4). |
+| **Serveur d'API compatible OpenAI** (`http://127.0.0.1:8642`, `/v1/runs`, `/api/sessions/{id}/chat`) | une plateforme de la passerelle, **désactivée par défaut** (`API_SERVER_ENABLED`) | une clé statique `API_SERVER_KEY` dans le `.env` de Hermes, qui donne « un accès complet à l'outillage, commandes du terminal comprises » | exigerait que Loïc active une plateforme (modification de configuration de la passerelle, SECURITY §4) et que Nexus détienne une clé durable (ADR-006). Ne peut pas reprendre une session née sur une autre surface (409 `permission_denied`). |
+| **`hermes send --to <plateforme:chat>`** | envoie un texte à une cible de messagerie avec les identifiants de la passerelle, **sans modèle** | les identifiants de messagerie de Hermes | c'est la surface du **contact de tiers** (un numéro, un chat), pas « parler à Helios ». Aucune clé d'idempotence ; codes de sortie 0/1/2 seulement. |
+
+Faits établis par le code et la documentation (v0.23.2) :
+
+1. **`hermes gateway attach --json` sans option ne démarre jamais de passerelle** (« Discover the owner that serves the active profile. Never start one. »). Sans passerelle, il sort en erreur avec le code de `ensure` (3 `incompatible`, 4 profil ou autorisation, 5 délai, 6 vidange ou pause de mise à jour, 7 inaccessible ou `ticket_unavailable`), sans `url` ni `ticket`. `--start` et `--recover` démarrent ou redémarrent : Nexus ne les passe jamais (L7).
+2. **`session.create`** existe sous **deux contrats** dans `tui_gateway/contracts/` : l'ancien (`SessionCreateParams` : `source`, `title`, `model`, `idempotency_key` — « un `create` rejoué après une réponse perdue rend la même session » — ; résultat `session_id` **et** `stored_session_id`) et le canonique (`CanonicalCreateParams` : `request_id`, `source` parmi `cli`, `tui`, `gui`, `acp`, `tool`, `oneshot`, `toolsets`, `safe_mode`…). La documentation ajoute `client` (`{name, version}`, attribution seulement) quand `runtime.describe` le liste. La ligne de session n'apparaît dans `state.db` qu'au premier message. **Relevé du 2026-12-07** : le contrat canonique s'applique et sa clé d'idempotence est `request_id` (pas d'`idempotency_key`). **Non vérifié** : lequel des deux ids sert aux appels suivants et lequel est l'id de `state.db` (§4.9).
+3. **`prompt.submit`** accepte un **`submission_id`** (forme canonique). Le client de Hermes (`hermes_cli/gateway_queue.py`) redemande sous le **même** `submission_id` après une réponse perdue, et le propriétaire « répond avec l'admission qu'il tient déjà » (clé : principal, session, identifiant de requête). Le reçu est `{admission_id, status: queued|started|unknown|terminal, outcome, execution_generation…}`. **Non vérifié** : que la déduplication tienne d'une connexion à l'autre (nouveau ticket, même principal ?) (§4.9).
+4. **`prompt.receipt {session_id, admission_id, include_result}`** relit l'état d'une admission et, une fois terminée, son résultat. **`session.transcript`** pagine les lignes d'une session (curseur opaque, ordre ancien ou récent, 2 Mio par page au plus) **sans abonner l'appelant ni lancer d'agent**.
+5. **Questions du serveur vers le client** (`approval`, `clarify`, `sudo`, `secret`, `vault.*`…) : un client WebSocket qui n'annonce pas `client.capabilities {server_requests: true}` les voit **refusées d'office par la passerelle** (« une approbation est retirée, pas refusée ») — **tant qu'il est attaché à la session**. Une session **sans client attaché** garde ses questions ouvertes (`open_requests`) jusqu'à la prochaine reprise : le tour reste alors suspendu, rien n'est approuvé.
+6. **Redémarrage pendant un tour** : l'admission passe `unknown` (non terminale) et Hermes **suspend les tours suivants de la session** jusqu'à `prompt.resolve_unknown`.
+7. **Session occupée** : un `prompt.submit` pendant un tour est mis en file, injecté (`steered`) ou redirigé selon `display.busy_input_mode`.
+8. **Ids de session** : les surfaces interactives (CLI, TUI) frappent `AAAAMMJJ_HHMMSS_<6 hex>` (la forme `cli` que le lot 1 sait référencer, P7) ; les clés de la passerelle ont 8 hex. **Non vérifié** : la forme et la longueur des ids des sessions Telegram dans `state.db`, et si `redact` les masque (le lot 1 a vu des ids de 70 caractères masqués pour `acp`, `cron`, `oneshot`, `kanban`, P6).
+9. Hermes ne journalise jamais un corps de message au niveau INFO (règle HX017 de `gateway/AGENTS.md`).
+
+**Relevé du 2026-12-07 (fil principal, moitié sans modèle, passerelle de Loïc déjà en marche, formes et comptes seulement ; aucun ticket, URL, id ni texte affiché ; aucun `session.create` ni `prompt.submit` envoyé).** Il lève la condition d'arrêt §14.2 :
+- `hermes gateway attach --json` sans option : code 0, `state = ready`, `supervisor = none` (passerelle lancée à la main, pas en service) ; clés `client_code_sha`, `detail`, `endpoint` (`api_origin`, `authority_epoch`, `capabilities`, `code_sha`, `control_home`, `instance_id`, `profile_id`, `runtime_protocol`, `supervisor`), `protocol`, `protocols` (2 valeurs), `reason_code`, `start_context`, `state`, `url`, `ticket`. `url` : `ws`, boucle locale, chemin `/api/ws`, **sans requête** (le ticket voyage donc dans `protocols`, pas dans l'URL). `protocol = hermes-gateway-v1`.
+- Connexion avec `websockets`, sous-protocoles `protocols`, **sans `Origin`**, ni proxy : acceptée, sous-protocole choisi `hermes-gateway-v1`. Première trame reçue : un évènement (pas un résultat). `runtime.describe` répond.
+- **Contrat canonique de `session.create`** : sources admises `acp`, `cli`, `gui`, `oneshot`, `tool`, `tui` (**`tui` y est**) ; paramètres `request_id`, `source`, `title`, `client`, `cwd`, `toolsets`, `safe_mode`, `yolo`, `api_key`, `base_url`, `model`, `provider`… **Pas d'`idempotency_key`** : la clé d'idempotence est `request_id` (le contrat ancien ne s'applique pas ici). Nexus n'enverra jamais `api_key`, `base_url`, `yolo`, `model`, `provider`, `toolsets`, `cwd`, `skills`, `run_budget` (§4.4).
+- `profile_id` est un chemin (le « home » du profil) : le nom du profil ne s'y lit pas directement, donc la règle « profil `default` seul » (§4.3, point 7) s'applique telle quelle ; elle ne se lève qu'avec un relevé du nom du profil.
+- Capacités annoncées : `durable-admission-v1`, `event-replay-v1`, `session-transcript-v1`, `client-identity-v1`, `session-client-v1` (entre autres) : l'admission durable et le `transcript` du cadrage existent.
+
+## 1. Ce que le lot livre
+
+1. **Le chat natif** : des **discussions** (`nx-chat-<n>`) qui **vivent dans Nexus** — `nexus.db` en est la source de vérité, pas un cache — avec leur fil, leur recherche et « Créer une tâche » depuis un message.
+2. **La passerelle Hermes comme premier canal du chat natif** : Loïc écrit à Helios depuis Nexus ; Nexus remet le message à la passerelle (WebSocket, ticket à usage unique) dans une session Hermes **que Nexus a créée**, relit la réponse et la range dans la discussion.
+3. **La lecture de la passerelle** : (a) les réponses de Helios dans les sessions de Nexus (relecture, §4.6) ; (b) les conversations privées de Helios sur Telegram (`source = telegram`, `dm`), en lecture seule, par l'élargissement du lecteur Hermes du lot 1 (PR 6, après relevé).
+4. **Les règles de gating** de tout envoi, contact de tiers compris (§5), appliquées dès ce lot à la passerelle ; le contact de tiers lui-même attend son canal (lot 3).
+
+Critère de fin du lot : Loïc écrit à Helios dans Nexus, voit sa réponse dans la même discussion sans ouvrir Telegram, la retrouve par la recherche et en tire une tâche ; passerelle arrêtée, Nexus le dit sans rien démarrer ni envoyer plus tard ; aucun ticket ni secret synthétique semé n'apparaît dans `nexus.db`, un journal ou une réponse de l'API ; aucune méthode hors liste blanche n'est jamais envoyée.
+
+## 2. Hors du lot
+
+- **Contact de tiers** (prise de rendez-vous) : règles fixées ici (§5), canal au lot 3 (WhatsApp ou mail, selon la décision de Loïc, §13). Nexus n'appelle jamais `hermes send` dans ce lot.
+- **Répondre dans une conversation née ailleurs** (une session Telegram de Helios) : elle se lit (PR 6), on n'y écrit pas. La réponse partirait aussi sur Telegram, et le serveur d'API refuse cette reprise ; à cadrer avec Telegram (lot 3). Loïc poursuit le sujet dans une discussion Nexus.
+- **Discuter avec Claude Code ou Codex**, et avec Mnēma ou Aether (ADR-026 : Helios seul). Écartés pour ce lot : un run par message (un run est lié à une tâche, un seul actif par exécutant, ADR-023 D7, avec worktree et commit ; Claude tourne sans persistance de session) ; un nouvel adaptateur `claude -p --resume` (dépense de modèle et chemin d'exécution nouveaux).
+- **Agents qui écrivent dans le chat natif par l'API** (ADR-015 b) : toutes les routes du chat sont réservées aux humains (L13). L'ouvrir aux agents amenderait SECURITY §3 ; aucun agent ne lit Nexus pour discuter aujourd'hui.
+- **Flux mot à mot** de la réponse (L10), approbations de Hermes relayées dans Nexus (L9), pièces jointes et images, choix du modèle ou des outils de Helios par discussion.
+- Les groupes Telegram (« Hermes collective ») et toute autre plateforme que Telegram en lecture.
+
+## 3. Le chat natif
+
+### 3.1 Ce que c'est (L1)
+
+**Décision.** Une discussion native est une conversation **née dans Nexus** entre Loïc et **un** agent, rangée dans des tables à elle (`chat_threads`, `chat_messages`, §6), qui en sont la source de vérité (DATA-MODEL §6 : « Conversations nées dans Nexus — propriétaire »). Chaque discussion a un **canal**, l'adaptateur qui atteint l'agent (ADR-018) ; le seul canal de ce lot est `hermes-gateway` (Helios). « Natif » veut dire que la conversation vit dans Nexus, pas qu'un agent vient la lire.
+
+Écartés :
+- Réutiliser l'index du lot 1 (`conversations`, `conversation_messages`) avec une source `nexus` : c'est un cache purgé à 31 jours, retiré des sauvegardes et purgé quand sa source disparaît (ADR-025 D9, D10) ; il faudrait une exception dans chaque purge, la sauvegarde et le CHECK de `source`, et une erreur effacerait de la vérité.
+- Un canal `native` où l'agent lit et répond par l'API : rien ne l'utilise aujourd'hui et il élargit les droits des agents (§2).
+- Les runs comme chemin de réponse (§2).
+
+### 3.2 Qui répond, par où (L2)
+
+Helios, profil Hermes `NEXUS_HERMES_PROFILE` (`default`, ADR-023 addendum D7), par la passerelle (§4). Nexus ne lance aucun processus de modèle : il remet un message à une passerelle déjà en marche, sur l'acte explicite de Loïc (un clic « Envoyer » = un tour de Helios ; ADR-012, SECURITY §9).
+
+### 3.3 Références
+
+- Discussion : `nx-chat-<n>` ; message : `nx-chatmsg-<n>`. Ids `AUTOINCREMENT` : une référence supprimée n'est jamais réattribuée. Les préfixes `nx-conv-` et `nx-msg-` restent aux poignées de l'index du lot 1 (DATA-MODEL §2.7, amendé par le lot 1) ; DATA-MODEL §2.7 et §2.8 sont amendés pour dire que les conversations natives prennent `nx-chat-` et `nx-chatmsg-`.
+- Contrairement à `nx-msg-<n>`, `nx-chatmsg-<n>` est **stable** (vérité, pas poignée d'index) : c'est lui-même la référence de provenance d'une tâche née d'un message natif (§7.4).
+
+### 3.4 Stockage, masquage, longueurs (L3)
+
+- Tout texte (message sortant, réponse, titre) passe par `nexus.secrets.redact` **avant** le stockage, comme les événements (ADR-006) ; masquage puis coupe, comme le lot 1 (§7.1 du cadrage du lot 1).
+- **Ce qui est stocké est ce qui est envoyé.** Le texte remis à Helios est le texte **masqué** : Nexus ne transmet jamais un secret (SECURITY §1). Si le masquage change le texte de Loïc, l'envoi est refusé une première fois (409 `redaction_confirm_required`, rien n'est écrit, rien n'est recopié) ; l'interface dit « Une valeur ressemble à un secret : Helios recevra [REDACTED] à sa place » et Loïc confirme (`confirm_redacted: true`).
+- Message sortant : 1 à 8 000 caractères **avant** masquage, refusé au-delà (422 `text_too_long`), jamais coupé. Réponse reçue : masquée, puis coupée à 16 000 caractères (`truncated`). Sans caractère nul (CHECK), comme le lot 1.
+- Écartés : envoyer le texte brut et ne stocker que le masqué (Nexus transmettrait un secret, et le stocké ne dirait plus ce qui a été envoyé) ; couper le message sortant (Helios recevrait une demande tronquée sans le savoir).
+
+### 3.5 Conservation (L4)
+
+- **Pas de purge automatique** : c'est de la vérité, comme les tâches et les événements. Loïc supprime une discussion entière (humain seul, SECURITY §3 « Supprimer »), effacement réel sous `secure_delete=ON` (déjà sur toutes les connexions, note du 2026-11-27 sous ADR-025) puis `rebuild` de la FTS. La session reste chez Hermes : Nexus n'y efface rien (`session.delete` est d'ailleurs refusé par la passerelle).
+- **Les sauvegardes gardent les discussions** (contrairement à l'index du lot 1) : une sauvegarde qui perd de la vérité ne restaure rien. Limite assumée et documentée : une discussion supprimée survit dans les sauvegardes existantes jusqu'à leur rotation (`NEXUS_BACKUP_KEEP`, 14 par défaut).
+- Écartés : une rétention par défaut (effacerait de la vérité sans geste de Loïc, irréversible) ; retirer les discussions des sauvegardes (une restauration les perdrait toutes).
+
+## 4. La passerelle Hermes
+
+### 4.1 Surface retenue (L5)
+
+**Décision.** Nexus parle à la passerelle par son **WebSocket** `hermes-gateway-v1`, avec un **ticket à usage unique** obtenu à chaque connexion par `hermes gateway attach --json` **sans option**.
+
+Écartés :
+- Serveur d'API (`/v1/runs`) : exige une clé durable détenue par Nexus (ADR-006) et que Loïc active une plateforme de sa passerelle (SECURITY §4, configuration de passerelle) ; même puissance que le WebSocket, sans l'expiration du ticket.
+- `hermes -z` (mode « oneshot ») : lance un agent hors passerelle, saute les approbations (« approvals are auto-bypassed ») et n'a pas de session à reprendre.
+- `hermes send` : surface du contact de tiers, sans modèle ni idempotence (§5).
+- Le canal de contrôle local de la passerelle (socket ou tube nommé) parlé directement : évite un processus par connexion, mais réimplémente un protocole d'amorçage privé ; à revoir si le coût de `attach` gêne (§14).
+- La lecture de `state.db` pour la réponse : le lot 1 ne la lit que toutes les 60 s et seulement en `cli` ; la passerelle donne la réponse plus tôt, sans ouvrir la base.
+
+### 4.2 Réglages et enregistrement (L6)
+
+- `NEXUS_CHAT_HERMES_GATEWAY` : absent ou `0` → canal désactivé (aucun appel, la route d'envoi rend 409 `channel_disabled`) ; `1` → activé. **Rien n'est actif par défaut** (comme C1).
+- Le canal exige `NEXUS_HERMES_BIN` (déjà réglé pour les runs Hermes, sans repli sur le `PATH` : la suite de tests n'atteint jamais le vrai Hermes) et reprend `NEXUS_HERMES_PROFILE`.
+- `NEXUS_CHAT_REPLY_MAX_MINUTES` : attente maximale d'une réponse, entier de 1 à 240, 30 par défaut ; hors borne, refus de démarrer avec un message fixe qui nomme la variable sans recopier la valeur.
+- Les réglages vivent dans `nexus/chats/settings.py` (`config.py` fait déjà 347 lignes), lus par `Settings.from_env`.
+
+### 4.3 Connexion (L7)
+
+1. `<NEXUS_HERMES_BIN> gateway attach --json`, par le même exécuteur borné que `hermes_cli.call` (liste d'arguments, jamais de shell, groupe de processus à part, sans fenêtre de console sous Windows, délai de 20 s, stdout plafonné à 64 Kio, stderr jamais journalisé), environnement filtré par la même liste blanche (`ENV_ALLOW` de `hermes_cli.py`, sans `HERMES_PROFILE` ni `HERMES_KANBAN_BOARD`). `hermes_cli.call` préfixe toujours `kanban --board nexus` : un appel à part, `chats/gateway_cli.py`, réutilise `codex_process.spawn` et `child_env`. **Jamais `--start`, `--recover`, ni aucune autre sous-commande de `gateway`** (test d'argv).
+2. Sortie : un seul objet JSON. Sont lus `url`, `protocol`, `protocols`, `ticket`, `client_code_sha`, `endpoint.code_sha`, `endpoint.profile_id`, `state`, `reason_code` ; tout le reste est ignoré. Le ticket ne vit qu'en mémoire, le temps de la poignée de main : jamais écrit en base, jamais journalisé, jamais dans le message d'une exception (les erreurs portent des codes fixes).
+3. `url` doit être `ws://127.0.0.1:<port>/api/ws`, `ws://[::1]:<port>/api/ws` ou `ws://localhost:<port>/api/ws` (port de 1 à 65 535) ; sinon `gateway_not_local`, rien n'est composé. `protocol` doit valoir `hermes-gateway-v1`.
+4. Connexion avec la bibliothèque `websockets` (déjà présente par `uvicorn[standard]`, déclarée en dépendance directe par la PR 3), sous-protocoles `protocols`, **sans en-tête `Origin`**, ni proxy ; le sous-protocole choisi par le serveur doit être `hermes-gateway-v1`, sinon fermeture (`gateway_protocol`). Taille de trame reçue plafonnée à 4 Mio.
+5. `runtime.describe` d'abord : la source `tui` doit figurer dans les sources admises de `session.create`, sinon `gateway_incompatible`.
+6. `client_code_sha` différent de `endpoint.code_sha` (passerelle plus vieille que la CLI, après `hermes update`) → `gateway_outdated`, rien n'est envoyé ; Nexus ne redémarre jamais la passerelle, l'état du canal dit à Loïc de le faire.
+7. **Profil** : la passerelle doit servir le profil `NEXUS_HERMES_PROFILE`. **Non vérifié** : comment le nom du profil se lit dans `endpoint` (`profile_id` est un « home » canonique). Tant que ce n'est pas relevé, seul `default` est admis et un `endpoint` qui ne le prouve pas donne `gateway_profile`.
+8. Codes de sortie d'`attach` → état du canal : 3 `gateway_incompatible`, 4 `gateway_profile`, 5 `gateway_timeout`, 6 `gateway_draining` (vidange, pause d'urgence ou de mise à jour), 7 `gateway_inaccessible`, autre ou délai dépassé `gateway_down`. Le message de Hermes (`message`, `detail`) n'est jamais recopié.
+
+Écartés : garder une connexion ouverte entre deux envois (un ticket est à usage unique et la reconnexion en exige un neuf ; une socket tenue gênerait les redémarrages de Hermes) ; `attach --start` (Nexus démarrerait un service de Loïc).
+
+### 4.4 Liste blanche des méthodes (L8)
+
+Nexus n'envoie **que** ces méthodes, contrôlées par un `frozenset` avant chaque trame (une autre lève une erreur de programmation, jamais une trame) :
+
+| Méthode | Usage |
+|---|---|
+| `runtime.describe` | contrat de `session.create`, à chaque connexion |
+| `session.create` | une fois par discussion, `source: "tui"`, `client: {name: "nexus", version}` si `runtime.describe` le liste, clé d'idempotence `nexus-nx-chat-<n>` passée comme `request_id` (relevé du 2026-12-07) ; ni `model`, ni `provider`, ni `toolsets`, ni `title`, ni `cwd`, ni `messages`. Nexus garde l'id **de `state.db`** (`stored_session_id` dans l'ancien contrat) dans `hermes_session_id` ; si les appels suivants exigent l'id vivant, il est gardé en mémoire seulement, jamais en base (relevé §4.9) |
+| `session.resume`, `session.detach` | `session.resume` pour se rattacher à la session après une reconnexion (pour que les questions du serveur soient refusées d'office, §0.5) ; `session.detach` à la fin de l'attente. **Non vérifié** : si `prompt.submit` l'exige aussi |
+| `prompt.submit` | le message, `session_id`, `text` (masqué), `submission_id: "nexus-nx-chatmsg-<n>"` ; aucun paramètre de troncature (`truncate_*`, `confirm_*`), ni `display_kind`, ni `queued` |
+| `prompt.receipt` | état et résultat d'une admission |
+| `session.transcript` | relecture des lignes après celle du message |
+| `session.interrupt` | « Arrêter » (geste de Loïc, §7.2) |
+| `prompt.resolve_unknown` | « Clore le tour perdu » (geste de Loïc, §4.7) |
+
+- Nexus **n'appelle jamais** `client.capabilities` : tant qu'il est attaché, la passerelle refuse alors d'office toute question du serveur (`approval`, `clarify`, `sudo`, `secret`, `vault.*`, §0.5). C'est pourquoi le travailleur **reste attaché pendant toute l'attente** d'une réponse (§4.6) : détaché, une question resterait ouverte et le tour suspendu ; rien ne serait approuvé, mais la discussion attendrait jusqu'au délai (`reply_timeout`), puis Loïc arrête le tour (§4.7). Si une telle trame arrive quand même, Nexus répond par l'erreur JSON-RPC `-32601`, **jamais par un résultat** (test : aucune trame `result` en réponse à `sudo`, `secret`, `vault.code`, `vault.unlock_prompt`, `approval`).
+- Les évènements reçus (`message.delta`, `tool.*`…) ne sont ni stockés ni journalisés ; seul compte le résultat relu (§4.6).
+
+### 4.5 Envoi, idempotence et reprise (L11)
+
+Machine d'état d'un message sortant (colonne `state`, §6) :
+
+```text
+queued ──► submitting ──► admitted ──► answered
+   │            │             ├──────► failed_after_submit   (issue failed de Hermes)
+   │            │             ├──────► cancelled             (Arrêter)
+   │            │             └──────► unknown               (reply_timeout, turn_lost)
+   │            └──────────────────────► unknown             (submit_lost, restart_in_flight)
+   └──────────────────────────────────► failed               (rien n'a été remis à Hermes)
+failed  ──► queued      (Réessayer, même submission_id)
+unknown ──► admitted | answered   (Relire : la relecture retrouve le tour)
+unknown ──► cancelled             (Arrêter, reply_timeout seulement)
+unknown ──► lost                  (Clore le tour perdu, turn_lost seulement)
+unknown ──► abandoned             (Abandonner : Loïc libère la discussion)
+```
+
+**Un message `unknown` tient la discussion** comme un message en cours (index partiel, §4.8) : le tour peut encore tourner chez Hermes, et un nouvel envoi tomberait dans son mode « occupé ». La discussion ne se libère que par un geste de Loïc (Relire qui conclut, Arrêter, Clore, Abandonner). **Abandonner** dit seulement « je n'attends plus » : il ne touche pas Hermes, et l'interface prévient qu'un tour encore vivant peut faire mettre le message suivant en file chez Hermes.
+
+1. La route écrit le message `queued` (transaction courte) et rend 202. Le travailleur (§4.8) le prend dans l'ordre.
+2. Avant la trame : passage à `submitting` **validé en base** (on sait alors qu'un envoi a pu partir).
+3. Première fois dans la discussion : `session.create` avec la clé d'idempotence de la discussion ; l'id rendu doit suivre la règle P7 du lot 1, `[a-z0-9][a-z0-9_-]{0,127}`, vérifiée par le code, sans CHECK en base (sinon `gateway_session_id`, le message passe `failed`, rien n'a tourné) et est écrit sur la discussion **avant** le `prompt.submit`.
+4. `prompt.submit` avec `submission_id = "nexus-nx-chatmsg-<n>"` (dérivé de l'id : identique après un redémarrage de Nexus). Reçu `admission_id` → `admitted`, `admission_id` gardé.
+5. **Réponse perdue** (socket coupée après l'envoi de la trame) : une seule nouvelle demande, sur une **nouvelle** connexion, sous le **même** `submission_id`. Le propriétaire rend l'admission qu'il tient (§0.3). Encore perdue → `unknown` (`submit_lost`). **Condition** : si le relevé (§4.9) ne montre pas cette déduplication d'une connexion à l'autre, il n'y a **aucune** nouvelle demande et la première perte donne `unknown`.
+6. **Retentatives avant envoi** : quand rien n'est parti (échec d'`attach`, refus de connexion, `runtime.describe` refusé), au plus 3 essais en 60 s (0, 10, 30 s), puis `failed` avec le code du §4.3. Un message n'est **jamais** envoyé plus tard que ces 60 s : une passerelle revenue une heure après n'envoie pas un message que Loïc croit perdu.
+7. **Aucune retentative après envoi**, hors du point 5 : un tour de Helios coûte un appel de modèle.
+8. **Refus de Hermes** (`admission_conflict`, `-326xx`, `4xxx`) : `failed` code `gateway_refused`, sans recopier la réponse.
+
+Gestes de Loïc : **Réessayer** n'existe que pour `failed` (rien n'est parti) et renvoie **le même** message sous le même `submission_id` ; un `unknown` ne se réessaie **jamais** (on ne sait pas s'il a tourné) : on le **relit** (§4.6), on l'arrête, on clôt le tour perdu ou on l'abandonne, puis on écrit un nouveau message.
+
+Écartés : une file qui envoie quand la passerelle revient (envoi différé, surprise, dépense hors du geste) ; des retentatives après envoi sans déduplication prouvée (deux tours payés, deux réponses).
+
+### 4.6 Lecture de la réponse (L10)
+
+- **Attente attachée** : après l'admission, le travailleur **garde la connexion et reste attaché à la session** pendant toute l'attente (jusqu'à `NEXUS_CHAT_REPLY_MAX_MINUTES`), pour que la passerelle refuse d'office les questions du serveur (§0.5), et interroge `prompt.receipt {include_result: false}` toutes les 5 s. Une coupure → reconnexion (nouvel `attach`, `session.resume`) au plus toutes les 30 s ; tant qu'il n'est pas rattaché, une question peut rester ouverte chez Hermes (tour suspendu, rien d'approuvé), ce qui finit en `reply_timeout`.
+- **Curseur de relecture** : la discussion garde `transcript_cursor`, curseur opaque de `session.transcript` en ordre ancien, **avancé et validé en base après chaque relecture**, donc toujours écrit avant le passage à `submitting` du message suivant. Pour le premier message d'une session neuve, il est nul : la lecture part du début de la session (qui ne contient alors que ce tour).
+- **Retrouver le tour** : à partir du curseur, la première ligne `user` dont le texte est exactement le corps envoyé (masqué) est la ligne du message (son `row_id` est gardé dans `hermes_row_id` du message sortant ; si le relevé montre que `prompt.submit` rend `user_row_id`, celui-ci fait foi). Les lignes `assistant` qui la suivent, jusqu'à la ligne `user` suivante, sont la réponse. Une ligne `user` étrangère avant la nôtre (Loïc a ouvert la même session dans le TUI) n'est pas rangée ; le message passe `unknown` code `foreign_rows` si la nôtre n'est pas retrouvée.
+- Admission `terminal` : relecture comme ci-dessus. Sont gardées, dans l'ordre, les lignes `assistant` de ce tour au texte non vide et sans `display_kind` (même règle que le lecteur Hermes du lot 1 : ni outils, ni `session_meta`, ni résumés de compression, ni lignes masquées). Chaque ligne devient un message entrant `received` (`author = helios`), masqué, avec `hermes_row_id` unique dans la discussion : une relecture n'écrit jamais deux fois la même ligne. Puis le message sortant passe `answered` (ou `failed_after_submit` selon `outcome`, la ligne d'erreur de Hermes n'étant jamais recopiée : code fixe).
+- Admission `unknown` (passerelle redémarrée pendant le tour) → message `unknown`, code `turn_lost` ; Hermes suspend alors la session (§0.6) : la discussion affiche « Tour perdu : Clore » (§4.7).
+- Pas de réponse à `NEXUS_CHAT_REPLY_MAX_MINUTES` → `unknown`, code `reply_timeout`.
+- **Relire** (geste de Loïc, sur un `unknown`) : une seule passe, **jamais un envoi**. Avec un `admission_id` : `prompt.receipt`, puis la relecture du transcript si le tour est fini. **Sans** `admission_id` (`submit_lost`, `restart_in_flight`) : seulement le parcours du transcript depuis le curseur ; la ligne retrouvée → `admitted` (attente reprise) ou `answered` si la réponse suit ; rien retrouvé → reste `unknown` (Loïc abandonne ou relira plus tard).
+- **Pas de flux mot à mot** : seul le texte final est rangé ; l'interface affiche « Helios répond… » pendant l'attente (§9). Écartés : relayer `message.delta` à l'interface (nouveau transport, corps en flux, contraire au WebSocket de Nexus qui ne porte que des références, EVENT-PROTOCOL §6) ; stocker les deltas.
+
+### 4.7 Arrêter un tour, clore un tour perdu (L12)
+
+- **Arrêter** (`admitted`, ou `unknown` avec `reply_timeout`) : `session.interrupt` sur la session de la discussion. Le message passe `cancelled` quand le reçu dit `terminal` ; une réponse partielle relue est rangée telle quelle, marquée par l'état du message sortant. C'est la sortie d'un tour suspendu sur une question restée ouverte (§0.5).
+- **Clore le tour perdu** (`unknown` avec `turn_lost`) : `prompt.resolve_unknown` avec l'`admission_id` et l'`execution_generation` lus dans le reçu ; le message passe `lost`, la discussion redevient libre. Un rejeu exact rend le même accusé (idempotent côté Hermes).
+- **Abandonner** (`unknown`, tout code) : côté Nexus seulement, le message passe `abandoned` et la discussion redevient libre (§4.5).
+- Ces gestes sont des actions de Loïc, jamais du travailleur seul.
+
+### 4.8 Travailleur, concurrence, débit (L11)
+
+- Une tâche `chats_loop` dans le lifespan, à côté de `conversations_loop` et du superviseur des runs (un seul processus serveur, ADR-021 D4) : les **envois** passent un à la fois (verrou), les **attentes** de réponse tournent en parallèle, **au plus 4 connexions ouvertes** pour tout Nexus (au-delà, l'attente suivante se fait par relectures espacées de 30 s, sans rester attachée) ; `attach` dans `asyncio.to_thread`, la socket en `asyncio`.
+- **Un seul message sortant en cours par discussion**, garanti en base par un index unique partiel sur `chat_messages(thread_id) WHERE direction = 'out' AND state IN ('queued','submitting','admitted','unknown')` : une seconde route d'envoi concurrente reçoit 409 `reply_pending` (ou `turn_unsettled` quand le message en cours est `unknown`). Nexus ne remet donc jamais un tour à Hermes pendant qu'un tour de Nexus peut encore tourner dans la même session ; limite : un tour abandonné par Loïc (§4.5) ou une ligne écrite par une autre surface dans la même session peuvent encore solliciter le mode « occupé » de Hermes.
+- Double clic : `client_key` (8 à 64 caractères `[A-Za-z0-9_-]`, unique par discussion), comme les runs (ADR-023 D1) : le même `client_key` rend le même message.
+- Débit : au plus 30 envois par heure pour tout Nexus (`chat_rate_limited`, 429 avec `Retry-After`) ; ce n'est pas une limite de Hermes (dont le plafond est 10 tours simultanés, 429 côté serveur d'API), c'est un garde-fou contre une interface qui boucle.
+- **Redémarrage de Nexus** : `queued` → `failed` (`restart_not_sent`, rien n'est parti) ; `submitting` → `unknown` (`restart_in_flight`) ; `admitted` → la relecture reprend (lire n'est pas relancer). Rien n'est renvoyé seul (ADR-023 D3).
+- Arrêt : drapeau d'arrêt contrôlé entre deux étapes ; la socket est fermée ; un message `admitted` le reste.
+- **Passerelle arrêtée** (lot 1, P1 : Hermes lu seulement quand il tourne) : rien n'est démarré ; l'envoi échoue en 60 s au plus (`failed`, `gateway_down`), l'état du canal le dit, et `GET /api/chat-channels` refait au plus un `attach` par minute pour le dire (sans `runtime.describe` si personne ne regarde la vue).
+
+### 4.9 Relevé à faire dans la PR 3 (formes et comptes seulement)
+
+Fait par le fil principal, passerelle de Helios **déjà en marche** (jamais démarrée pour l'occasion), par un script qui n'affiche que des noms de clés, des types et des comptes, jamais un ticket, une URL complète, un id ni un texte :
+
+1. les clés de la sortie d'`attach --json` et de `endpoint` ; comment le profil servi se lit (fait le 2026-12-07 : `profile_id` est un chemin, le nom ne s'y lit pas) ;
+2. `runtime.describe` : sources et paramètres de `session.create`, présence de `submission_id` et de `request_id` (fait le 2026-12-07 : `request_id`, pas d'`idempotency_key`) ;
+3. si `prompt.submit` exige `session.resume` sur une nouvelle connexion ;
+4. la déduplication par `submission_id` **d'une connexion à l'autre**, et la forme de `prompt.receipt` (champs, `outcome`) ;
+5. la forme des lignes de `session.transcript` (`role`, `display_kind`, `row_id`, curseur) ;
+6. la forme de l'id d'une session `tui` créée par Nexus ;
+7. le contrat de `session.create` appliqué (ancien ou canonique, §0.2) : nom de la clé d'idempotence, lequel de `session_id` / `stored_session_id` sert aux appels suivants et lequel est l'id de `state.db` ; si `prompt.submit` rend `user_row_id` ;
+8. qu'une question du serveur (`approval`) à un client attaché sans `client.capabilities` est refusée et que l'outil échoue fermé ; qu'une question ouverte pendant un détachement est refusée à la reprise ou reste ouverte (`open_requests`).
+
+Les points 3 à 6 exigent un vrai tour de Helios (un appel de modèle) : ils se relèvent pendant la preuve réelle de la PR 3, déclenchée par le fil principal (comme les runs réels, ADR-023 D8), avec une question sans outil (« réponds OK »). Tant qu'ils ne sont pas relevés, les choix restrictifs des §4.3 (profil `default` seul), §4.4 (`session.resume`) et §4.5 (point 5) s'appliquent.
+
+### 4.10 Lire les conversations de Helios sur la passerelle (L14)
+
+- Les conversations privées de Helios sur Telegram s'écrivent dans `state.db` sous `source = telegram`, `chat_type = dm`. **Décision** : la PR 6 ajoute `telegram` aux valeurs admises de `NEXUS_CONV_HERMES_SOURCES` (liste fermée, P6), `dm` seulement (les groupes restent exclus), avec les garanties du lecteur du lot 1 (lecture seule, masquage, humains seuls, purge à 31 jours, hors des sauvegardes). Le réglage par défaut reste `cli` : Loïc l'élargit lui-même (comme C1).
+- **Ce n'est pas un simple réglage.** Le plan de la PR 6 du lot 1 pose trois préalables à l'ouverture d'une autre source que `cli` : la règle des références (P6, P7 : ids de 70 caractères masqués ailleurs), les **doublons** de lignes remplacées (P2 : une ligne lue active puis remplacée par sa copie, et des paires dont les deux lignes restent visibles, « aucun cas en `cli` ») et les **trous de couverture** quand `messages.id` et `timestamp` s'inversent (P3 : 1 876 inversions relevées, surtout sur des lignes compactées). La PR 6 commence donc par un **relevé** (comptes seulement, base en lecture seule, comme au lot 1) sur les sessions `telegram` `dm` : forme des ids et verdict de `redact`, paires `message_uid` visibles deux fois, inversions id/date. Elle ne continue que si les trois comptes sont nuls, ou si le dédoublonnage par `message_uid` (une colonne lue de plus, exigée par le contrôle de schéma) et le suivi des trous tiennent dans la PR ; sinon elle s'arrête et le note dans l'issue (§14).
+- L'auteur `user` reste `unknown` (C4) : rien ne prouve que c'est Loïc qui écrit sur Telegram. Une conversation privée avec Helios peut aussi être tenue par un autre interlocuteur que la liste d'autorisation de Hermes laisse passer ; cette liste n'est pas vérifiée par Nexus.
+- Les sessions `tui` créées par Nexus ne sont **jamais** admises dans `NEXUS_CONV_HERMES_SOURCES` (elles apparaîtraient deux fois, en discussion native et en session lue) ; la liste fermée l'interdit, un test le vérifie.
+- Écartés : lire Telegram par `session.list` / `session.transcript` de la passerelle (un second chemin de lecture des mêmes données, avec son propre format, sa propre purge et un ticket de pleine autorisation pour une lecture) ; répondre dans ces sessions (§2).
+
+## 5. Gating, permissions, audit
+
+### 5.1 Quels envois exigent un go de Loïc (L15)
+
+| Envoi | Qui l'écrit | Go exigé | Dans ce lot |
+|---|---|---|---|
+| Loïc → Helios (passerelle) | Loïc | le clic « Envoyer » **est** le go : un clic, un tour ; aucune relance après envoi | oui |
+| Agent → Helios, agent → Loïc par le chat | un agent | interdit (routes réservées aux humains) | non |
+| **Tout message à un humain tiers** (rendez-vous, contact) | Loïc ou un agent (brouillon) | **toujours** un go de Loïc **par message**, lié au canal, au destinataire et à l'empreinte SHA-256 du texte exact (masqué) qui part ; toute modification invalide le go | règle fixée ici ; canal au lot 3 |
+
+Règles du contact de tiers, fixées maintenant pour que le lot 3 n'ait qu'à les appliquer :
+
+1. **C'est Loïc qui appuie sur « Envoyer », au moment de l'envoi.** Le go n'est pas une approbation qu'on enregistre et qui déclenche l'envoi plus tard : aujourd'hui « valider ne déclenche rien » (EVENT-PROTOCOL §6 ter), et un envoi différé déclenché par une décision serait un comportement nouveau. Un brouillon d'agent est une proposition que Loïc relit, corrige et envoie lui-même.
+2. Le dialogue de confirmation montre le canal, le destinataire en clair et le texte exact ; le serveur recalcule l'empreinte du texte reçu et la compare à celle que l'interface a montrée.
+3. Un agent ne contacte jamais un tiers par Nexus ; il prépare un brouillon (forme au lot 3).
+4. Nexus ne réessaie jamais un envoi à un tiers après l'avoir remis au canal ; une issue inconnue est `unknown`, relue (ARCHITECTURE §4.5, read-back), jamais renvoyée seule.
+5. Les approbations d'ADR-019 ne servent pas à ces envois : leur contenu vit dans un événement lisible par tous les agents (`/api/events`), alors qu'un message à un tiers est sensible. Écarté pour cette raison ; le lot 3 dira si une demande `needs_human` porte seulement la référence du brouillon.
+
+**Limite assumée (L16)** : pendant un tour lancé depuis Nexus, Helios garde ses outils (ceux de son profil), comme depuis Telegram aujourd'hui ; Nexus ne peut pas filtrer ce que Helios envoie lui-même par ses outils de messagerie. Ce que Nexus garantit : il ne répond à aucune question du serveur (§4.4) ; attaché, la passerelle les refuse d'office, donc un outil soumis à approbation chez Hermes échoue fermé dans un tour né de Nexus ; détaché (coupure), la question reste ouverte et le tour suspendu jusqu'à ce que Loïc l'arrête : dans les deux cas, **rien n'est approuvé** (**non vérifié** : que Hermes traite une approbation retirée comme un refus, relevé §4.9, point 8). Écartés : imposer `toolsets` ou `safe_mode` à la session (Helios ne servirait plus à rien de ce que Loïc lui demande, et la sémantique de `safe_mode` n'est pas lue) ; relayer les approbations de Hermes dans Nexus (lot suivant, via ADR-019).
+
+### 5.2 Permissions (L13)
+
+- `permissions.check_chats(actor)` : 403 `human_only` pour tout agent, sur **toutes** les routes `/api/chats…` et `/api/chat-channels`, en dépendance du routeur, **avant** toute validation (422) et toute recherche (404), comme `check_conversations` (ADR-025 D11). Un test parcourt toutes les routes déclarées sous ces préfixes avec chaque agent, y compris celles ajoutées plus tard.
+- SECURITY §3 est amendé : la colonne « Lire » ne vaut pas pour les agents sur le chat natif ; « Publier/Envoyer » par le chat est réservé aux humains.
+- Supprimer une discussion : humain seul (SECURITY §3 « Supprimer »).
+
+### 5.3 Audit (L17)
+
+- Le message sortant **est** la trace : qui (`created_by`, l'acteur du jeton), quoi (texte tel qu'envoyé, masqué ; jamais réécrit), quand (`created_at`, `submitted_at`, `admitted_at`, `settled_at`), l'issue (`state`, `state_code` fixe) et la preuve côté Hermes (`admission_id`, `submission_id`). Le corps n'est jamais modifié après l'insertion ; l'état n'avance que selon la machine du §4.5 (contrôlé par une fonction pure, testée).
+- Aucun événement du journal (`events`) n'est écrit pour un message : le journal est lisible par tous les agents (C10).
+- La suppression d'une discussion écrit une ligne de journal à mots fixes (référence, acteur, nombre de messages), sans contenu.
+- Journaux : jamais un texte, un titre, un ticket, une URL, un id de session Hermes ; seulement des références `nx-chat-`/`nx-chatmsg-`, des comptes et des codes fixes.
+
+## 6. Modèle de données et migration
+
+### 6.1 Migration `0012_chats` (PR 1, L18)
+
+Réversible : `downgrade` supprime les déclencheurs, la FTS, puis les tables. Sonde FTS5 avant toute création (même raison qu'en `0010`).
+
+**`chat_threads`** (`nx-chat-<n>`) :
+
+| Colonne | Notes |
+|---|---|
+| `id` | entier `AUTOINCREMENT` |
+| `channel` | `hermes-gateway` ; **sans CHECK** (comme `runs.model`, validé par le code) : un canal ajouté plus tard ne reconstruit pas une table de vérité |
+| `agent` | `helios` (validé par le code contre les agents servis par le canal) |
+| `title` | masqué, 200 caractères au plus, nul permis (l'interface affiche « Discussion avec Helios » et la date) |
+| `created_by` | acteur du jeton (humain) |
+| `created_at`, `last_message_at` | `AwareDateTime` |
+| `message_count` | recalculé par `COUNT(*)` dans la transaction qui écrit un message |
+| `hermes_session_id` | nul jusqu'au premier envoi ; règle P7 `[a-z0-9][a-z0-9_-]{0,127}`, vérifiée par le code (pas de CHECK) ; unique |
+| `hermes_profile` | profil au premier envoi ; un profil réglé différent ensuite fait refuser l'envoi (`profile_changed`) plutôt que d'écrire dans une session d'un autre profil |
+| `transcript_cursor` | curseur opaque de `session.transcript` (ordre ancien), 512 caractères au plus, nul pour une session neuve ; avancé après chaque relecture (§4.6) ; jamais renvoyé par l'API |
+
+**`chat_messages`** (`nx-chatmsg-<n>`) :
+
+| Colonne | Notes |
+|---|---|
+| `id` | entier `AUTOINCREMENT` |
+| `thread_id` | clé étrangère `ON DELETE CASCADE`, indexée avec `at`, `id` |
+| `direction` | `out` ou `in` (CHECK) |
+| `author` | `loic` (sortant) ou `helios` (entrant) ; sans CHECK (ADR-005, comme le lot 1) |
+| `at` | `AwareDateTime` |
+| `body` | masqué, 1 à 16 000 caractères, sans NUL (CHECK) |
+| `redacted`, `truncated` | booléens |
+| `state` | `queued`, `submitting`, `admitted`, `answered`, `failed`, `failed_after_submit`, `unknown`, `cancelled`, `lost`, `abandoned`, `received` (CHECK) |
+| `state_code` | code fixe (liste blanche du §4), nul si rien à dire |
+| `client_key` | sortant ; unique avec `thread_id` |
+| `in_reply_to` | entrant : clé étrangère vers le message sortant, `ON DELETE SET NULL` |
+| `admission_id` | sortant, 128 caractères au plus, motif `[A-Za-z0-9_.:-]` |
+| `hermes_row_id` | sortant : la ligne `user` retrouvée ; entrant : la ligne `assistant` ; entier, unique avec `thread_id` (relecture idempotente) |
+| `created_at`, `submitted_at`, `admitted_at`, `settled_at` | instants ; `submitted_at` posé au passage à `submitting` |
+
+Index unique partiel : `uq_chat_messages_one_pending` sur `thread_id` `WHERE direction = 'out' AND state IN ('queued','submitting','admitted','unknown')` (§4.5, §4.8). Le `submission_id` n'est pas stocké : il se dérive de l'id (`nexus-nx-chatmsg-<n>`).
+
+**`chat_fts`** : FTS5 à contenu externe sur `chat_messages.body`, `tokenize='unicode61 remove_diacritics 2'`, trois déclencheurs, comme `conversation_fts`.
+
+- **Filtre `include_object`** : l'ensemble exact des noms écartés passe de 5 à 10 (`chat_fts` et ses quatre tables d'ombre). Il est déplacé de `nexus/conversations/models.py` vers un module partagé (`nexus/fts_tables.py`) importé par `migrations/env.py` et par les **sept** tests de migration (`test_actor_tokens_migration.py`, `test_approvals_migration.py`, `test_runs_migration.py`, `test_run_model_migration.py`, `test_task_follows_migration.py`, `test_conversations_migration.py`, `test_task_origin_message_migration.py`) ; ceux qui comparent à une révision fixe montent à `head` avant la comparaison (leçon de la PR 1 du lot 1).
+- **Aucune colonne ajoutée à `tasks`** : une tâche née d'un message natif porte `origin_message_ref = "nx-chatmsg-<n>"` (stable), `origin_message_id` reste nul (il vise l'index du lot 1). `refs.py` reçoit une quatrième règle, `nx-chatmsg-[1-9][0-9]{0,11}`. Écartée : une colonne `origin_chat_message_id` (migration de `tasks` pour un lien que la référence stable donne déjà).
+- **Sauvegardes** : `backup.py` ne touche pas aux tables du chat (§3.5) ; un test vérifie qu'une copie les garde et qu'elle reste purgée de l'index du lot 1.
+- Écartés : un CHECK sur `channel` (voir la table) ; stocker les évènements de flux (§4.6) ; une table d'essais d'envoi (la machine d'état et ses instants suffisent).
+
+## 7. API
+
+Toutes les routes : jeton exigé (ADR-020), `human_only` d'abord (§5.2), `Cache-Control: no-store` sur chaque réponse réussie, erreurs à mots fixes sans recopier une valeur reçue, 503 `index_busy` / 500 `index_error` comme le lot 1. Chaque élément porte `source` (`nexus.db`) et `measured_at`.
+
+### 7.1 Discussions et messages
+
+| Route | Rôle |
+|---|---|
+| `GET /api/chats?before=&limit=` | discussions par `last_message_at`, `id` décroissants ; curseur `c1.` du lot 1 ; `limit` 1 à 100 |
+| `POST /api/chats` | `{agent: "helios", title?}` ; crée la discussion **sans appeler Hermes** (la session Hermes naît au premier envoi) ; 409 `channel_disabled` si le canal est éteint |
+| `GET /api/chats/{nx-chat-n}` | métadonnées, état du message en cours, `pending_actions` (parmi `retry`, `readback`, `stop`, `resolve_lost`, `abandon`) ; jamais `hermes_session_id` ni curseur |
+| `DELETE /api/chats/{nx-chat-n}` | corps `{"confirm": true}` exigé ; refusé (409 `reply_pending`) tant qu'un message est `submitting` ou `admitted` (un `unknown` n'empêche pas la suppression : Nexus n'attend plus rien) |
+| `GET /api/chats/{nx-chat-n}/messages?after=&before=&limit=` | même pagination que le lot 1 (`m1.`, `more_before`, `more_after`, `cursor_conflict`) |
+| `POST /api/chats/{nx-chat-n}/messages` | `{text, client_key, confirm_redacted?}` → 202 et le message `queued` ; 409 `reply_pending`, `turn_unsettled`, `redaction_confirm_required`, `channel_disabled`, `profile_changed` ; 422 `text_too_long`, `text_empty` ; 429 `chat_rate_limited` |
+| `GET /api/chats/search?q=&limit=` | mêmes règles de `q` et d'extrait que le lot 1 (code partagé `conversations/search.py`, importé, pas recopié) ; déclarée **avant** `/{nx-chat-n}`, sinon FastAPI lit `search` comme une référence |
+| `GET /api/chat-channels` | par canal : `enabled`, `state` (`disabled`, `pending`, `ok`, `unavailable`, `outdated`, `incompatible`), `code`, `last_check_at` ; **ni URL, ni port, ni ticket, ni profil home** |
+
+### 7.2 Gestes sur un message sortant (§4.5 à §4.7)
+
+| Route | Admis depuis | Effet |
+|---|---|---|
+| `POST /api/chats/messages/{ref}/retry` | `failed` | repasse `queued`, même `submission_id` |
+| `POST /api/chats/messages/{ref}/readback` | `unknown` (`reply_timeout`, `submit_lost`, `restart_in_flight`, `foreign_rows`) | une passe de relecture, jamais un envoi (§4.6) |
+| `POST /api/chats/messages/{ref}/stop` | `admitted`, `unknown` (`reply_timeout`) | `session.interrupt` |
+| `POST /api/chats/messages/{ref}/resolve-lost` | `unknown` (`turn_lost`) | `prompt.resolve_unknown`, puis `lost` |
+| `POST /api/chats/messages/{ref}/abandon` | `unknown` | `abandoned`, côté Nexus seulement |
+
+Hors de l'état admis : 409 `wrong_state`. Chaque geste est idempotent : le refaire sur un message déjà passé à l'état suivant rend l'état courant.
+
+### 7.3 Lien et tâche
+
+| Route | Rôle |
+|---|---|
+| `GET /api/chats/messages/{nx-chatmsg-n}` | place du message (`thread`, `thread_cursor`), sans corps, pour « Née de » |
+| `POST /api/chats/messages/{nx-chatmsg-n}/tasks` | comme la route du lot 1 (quatre champs exactement, rien du message recopié, C12) ; `origin_message_ref = nx-chatmsg-<n>` |
+
+### 7.4 Tâche née d'un message natif
+
+`conversations/to_task.py` reçoit une variante qui n'écrit que la référence (l'id de l'index reste nul). « Née de » (`TaskPaneOrigin.tsx`) reconnaît `nx-chatmsg-` et ouvre la discussion ; une discussion supprimée affiche la référence seule (404 « message introuvable »).
+
+## 8. Protocole d'événements (L19)
+
+- **Aucun message WebSocket pour le chat**, comme C10 : `/api/ws` est ouvert à tout acteur muni d'un ticket, agents compris, et un `chat_changed` dirait au moins qu'une discussion a bougé. L'interface relit par REST (§9).
+- Aucun nouvel événement dans le journal (§5.3), aucun `kind` nouveau.
+- EVENT-PROTOCOL §6 reçoit une phrase : le chat natif ne passe pas par le WebSocket ni par le journal.
+- Écartés : un message mince réservé aux sockets humaines (`live.py` ne filtre pas par acteur aujourd'hui ; à faire si l'attente de 2 s gêne) ; relayer le flux de Hermes (§4.6).
+
+## 9. Interface (L20)
+
+- Dans la vue **Conversations**, une bascule en tête de la colonne de gauche : **« Discussions »** (le chat natif) et **« Sessions lues »** (l'index du lot 1). Deux listes, deux paginations ; pas de liste fusionnée (deux curseurs à entrelacer, et deux natures : vérité contre cache daté).
+- Bouton « Nouvelle discussion avec Helios » (désactivé, avec la raison, quand le canal est éteint ou indisponible). Fil, puis zone de saisie en bas ; Entrée envoie, Maj+Entrée va à la ligne ; le bouton est désactivé pendant la requête et tant qu'un message est en cours (`reply_pending`).
+- États affichés en clair sous le message de Loïc : « En file », « Envoyé à Helios », « Helios répond… », « Répondu », « Non envoyé : passerelle arrêtée » + **Réessayer**, « Issue inconnue » + **Relire** / **Arrêter** / **Abandonner**, « Tour perdu » + **Clore** / **Abandonner**, « Arrêté », « Abandonné ». Tant qu'un message est « Issue inconnue » ou « Tour perdu », la saisie est désactivée et dit pourquoi (`turn_unsettled`). Pendant « Helios répond… », bouton **Arrêter**.
+- Données qui changent (checklist §6) : le fil ouvert se relit par `after=` toutes les **2 s** tant qu'un message est `queued`, `submitting` ou `admitted`, puis toutes les 30 s ; la liste toutes les `poll_seconds` quand la vue est visible ; sélection et défilement gardés ; un message qui change d'état est remplacé à sa place.
+- La confirmation de masquage (§3.4) est un dialogue ; « Supprimer la discussion » aussi (irréversible, dit que les sauvegardes existantes la gardent jusqu'à leur rotation).
+- La recherche interroge les deux routes et affiche deux groupes, « Discussions » puis « Sessions lues » (les scores bm25 de deux index ne se comparent pas).
+- Texte en clair, jamais `dangerouslySetInnerHTML` ; libellés en français ; l'état du canal s'affiche dans le panneau des sources.
+- Fichiers : `web/src/conversations/chats/` (`ChatList.tsx`, `ChatThread.tsx`, `ChatComposer.tsx`, `ChatMessageState.tsx`, `chatsApi.ts`, `chatStates.ts`, `useChatThread.ts`) ; `ConversationsView.tsx` (184 lignes) ne reçoit que la bascule.
+- Écartés : une vue « Chat » à part (VIEWS §3 veut une liste unique des conversations, à qui je réponds) ; afficher les réponses en flux (§4.6).
+
+## 10. Tests à écrire d'abord
+
+Aucun vrai Hermes en CI : sans `NEXUS_HERMES_BIN`, rien n'est enregistré, et la suite (hook de pre-commit compris) ne l'atteint jamais. Les tests montent :
+
+- un **faux `hermes`** (script Python lancé par un `.cmd` sous Windows, comme les faux Codex et Hermes existants) qui imprime une sortie d'`attach` scénarisée (succès, codes 3 à 7, JSON illisible, URL non locale, `code_sha` différent, délai dépassé) et enregistre son argv ;
+- une **fausse passerelle** : un serveur `websockets` sur `127.0.0.1`, port éphémère, qui exige le sous-protocole et le ticket, enregistre chaque trame et l'en-tête `Origin`, et joue des scénarios (`runtime.describe`, `session.create`, `prompt.submit` avec reçu, perte de réponse, déduplication par `submission_id`, `prompt.receipt` `queued → started → terminal|unknown`, `session.transcript` paginé, questions du serveur `sudo`/`secret`/`approval`).
+
+Les secrets et tickets de test sont construits à l'exécution (`"ghp_" + "A" * 36`, ticket aléatoire). Convention plate : `tests/test_chats_*.py`.
+
+Cas limites, à écrire avant le code (dans cet ordre de priorité) :
+
+1. **Liste blanche** : sur tous les scénarios, l'ensemble des méthodes envoyées est inclus dans celle du §4.4 ; `client.capabilities` n'est jamais envoyé ; une question `sudo`, `secret`, `vault.*` ou `approval` reçoit `-32601`, jamais un `result`.
+2. **Ticket** : le ticket semé n'apparaît ni dans `nexus.db` (lecture de toutes les tables, octets du fichier), ni dans les journaux (`caplog`), ni dans une réponse de l'API, ni dans un message d'exception ; aucun en-tête `Origin` ; URL non locale refusée sans connexion ; argv d'`attach` sans `--start` ni `--recover`.
+3. **Idempotence** : deux `POST` du même `client_key` → un message ; deux `POST` concurrents dans une discussion → un 202 et un 409 `reply_pending` (index partiel, deux sessions SQLAlchemy) ; réponse perdue → une seule nouvelle demande sous le même `submission_id`, la fausse passerelle compte une admission ; perdue deux fois → `unknown`, aucune troisième trame.
+4. **Pas d'envoi tardif** : passerelle absente → trois essais en 60 s (horloge simulée), puis `failed` ; la passerelle revenue ensuite ne reçoit rien.
+5. **Redémarrage** : `queued` → `failed`, `submitting` → `unknown`, `admitted` → relecture reprise sans nouveau `prompt.submit`.
+6. **Relecture** : lignes `assistant` gardées, outils, `display_kind` et lignes vides sautés ; relue deux fois, chaque ligne écrite une fois (`hermes_row_id`) ; réponse au-delà de 16 000 caractères coupée, `truncated` ; secret semé dans la réponse masqué avant le stockage et dans la FTS.
+7. **Masquage sortant** : un secret dans le texte → 409 `redaction_confirm_required` sans écriture ; avec confirmation, le texte stocké **et** la trame `prompt.submit` portent `[REDACTED]` (même chaîne).
+8. **Tour perdu et issue inconnue** : reçu `unknown` → `turn_lost`, envoi suivant 409 `turn_unsettled`, `resolve-lost` envoie l'`admission_id` et la génération lus, message `lost`, discussion libérée. De même `reply_timeout`, `submit_lost` et `restart_in_flight` tiennent la discussion jusqu'à Relire (qui conclut), Arrêter ou Abandonner ; `readback` sans `admission_id` ne fait que parcourir le transcript (la fausse passerelle compte zéro `prompt.submit`) ; le premier message d'une session neuve se relit depuis un curseur nul.
+8 bis. **Tour suspendu** : la fausse passerelle pose une question `approval` pendant une coupure (Nexus détaché) ; aucun `result` n'est jamais envoyé, le message finit `reply_timeout`, Arrêter envoie `session.interrupt`.
+9. **Permissions** : toutes les routes `/api/chats…` et `/api/chat-channels`, avec chaque agent, rendent 403 avant 422 et 404 pour un corps bien formé ; un corps JSON mal formé rend 422 `json_invalid` avant le 403 (FastAPI décode le corps avant les dépendances, constat de la PR 7 du lot 1), sans écho ; `no-store` sur chaque réponse réussie ; `/api/chats/search` n'est pas lue comme une référence.
+10. **Données** : `0012` monte et descend ; écart de métadonnées vide dans les sept tests de migration ; suppression d'une discussion → messages et FTS vides (`secure_delete` déjà en place) ; une sauvegarde garde les discussions et reste vidée de l'index du lot 1 ; une tâche née de `nx-chatmsg-<n>` garde sa référence, « Née de » rend 404 une fois la discussion supprimée.
+11. **Canal éteint** : sans `NEXUS_CHAT_HERMES_GATEWAY`, aucun processus lancé (compteur du faux `hermes` à zéro) et `POST /api/chats` rend 409 `channel_disabled`.
+12. **PR 6** : `telegram` admis seulement en `dm` ; `tui` refusé au démarrage dans `NEXUS_CONV_HERMES_SOURCES` ; un id `telegram` signalé par `redact` est sauté (P7).
+13. **Interface** (Vitest et Playwright sur la fausse passerelle) : envoi, « Helios répond… », réponse affichée sans recharger ; double clic → une requête ; chaque état et son geste ; bascule Discussions / Sessions lues sans perdre la sélection ; recherche en deux groupes ; confirmation de masquage.
+
+## 11. Découpage en PR (L21)
+
+Chaque PR part de `master` à jour, sur sa branche, et ne dépend d'aucune PR ouverte : elles se fusionnent dans l'ordre, la suivante partant du `master` qui contient la précédente (pas de PR empilée, règle de Loïc du 2026-10-17). Chacune garde ses fichiers sous 400 lignes (600 pour un test).
+
+| PR | Branche | Contenu | `architect` avant `implementer` | Docs mises à jour |
+|---|---|---|---|---|
+| 0 | `docs/<n>-conversations-lot2` | ce cadrage, l'issue, ADR-027 « Conversations, lot 2 » (L1 à L22) | — | DECISIONS, ROADMAP (statut) |
+| 1 | `feat/<n>-chat-modele` | migration `0012_chats`, modèles `nexus/chats/models.py`, `nexus/fts_tables.py` et les sept tests de migration, règle `nx-chatmsg-` de `refs.py`, `chats/settings.py` (canal éteint par défaut), test de sauvegarde | **oui** (migration, invariant « un message en cours ») | DATA-MODEL §2.7, §2.8, §6 |
+| 2 | `feat/<n>-chat-api` | routes du §7.1 et §7.3 (sans les gestes du §7.2), `check_chats`, confirmation de masquage, `client_key`, débit, tâche née d'un message natif ; le travailleur n'existe pas encore : un message reste `queued` (et passe `failed` `restart_not_sent` au redémarrage) | **oui** (permissions, concurrence de l'envoi) | SECURITY §2, §3 |
+| 3 | `feat/<n>-chat-passerelle-hermes` | relevé du §4.9 (formes seulement, points 1 et 2 avant le code, points 3 à 6 à la preuve réelle), `chats/gateway_cli.py`, `chats/gateway_client.py` (liste blanche), `chats/sender.py` (machine d'état, retentatives, relecture), `chats/loop.py` dans le lifespan, état du canal, fausse passerelle ; preuve réelle : un message à Helios depuis Nexus, déclenchée par le fil principal | **oui** (ticket, concurrence, processus externe) | INTEGRATIONS §3, ARCHITECTURE §3.2 |
+| 4 | `feat/<n>-chat-gestes` | routes du §7.2 (Réessayer, Relire, Arrêter, Clore le tour perdu, Abandonner), côté serveur | **oui** (concurrence avec le travailleur) | INTEGRATIONS §3 |
+| 5 | `feat/<n>-chat-vue` | bascule, liste, fil, saisie, états et leurs gestes, recherche en deux groupes, « Née de », e2e Playwright sur la fausse passerelle | non | VIEWS §3 |
+| 6 | `feat/<n>-hermes-telegram-lecture` | relevé des ids `telegram` (comptes seulement), dédoublonnage par `message_uid` et suivi des trous testés (dettes P2, P3 et P6 du lot 1), `telegram` admis dans `NEXUS_CONV_HERMES_SOURCES` (`dm`), test « `tui` jamais admis » | **oui** (base vivante d'un autre outil, périmètre de données) | INTEGRATIONS §3, SECURITY §2 |
+
+La PR 6 ne dépend que du lot 1 : elle peut passer avant la PR 1 si le relevé est prêt. La PR 2 sans la PR 3 laisse un canal sans travailleur : le canal reste éteint par défaut (`NEXUS_CHAT_HERMES_GATEWAY` absent), donc rien n'est visible tant que la PR 3 n'est pas fusionnée.
+
+## 12. Choix pris sous la délégation (confirmés par le fil principal le 2026-12-07)
+
+Chacun est **choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024)**, rédigé par un subagent, **confirmé par le fil principal le 2026-12-07** (ADR-027).
+
+- **L1** : chat natif = tables à lui, vérité dans `nexus.db`, un canal par discussion (§3.1). Raison : l'index du lot 1 est un cache purgeable ; mélanger les deux exposerait de la vérité aux purges.
+- **L2** : Helios seul répond, par la passerelle ; ni runs, ni Claude Code, ni Codex, ni Mnēma ou Aether (§3.2, §2). Raison : périmètre minimal, aucun nouveau chemin d'exécution.
+- **L3** : ce qui est stocké est ce qui est envoyé, masqué, avec confirmation quand le masquage change le texte (§3.4). Raison : Nexus ne transmet jamais un secret.
+- **L4** : pas de purge automatique ; suppression par Loïc ; sauvegardes gardées (§3.5). Raison : c'est de la vérité ; l'effacement automatique serait irréversible.
+- **L5** : WebSocket de la passerelle avec ticket d'`attach`, pas le serveur d'API ni `hermes send` (§4.1). Raison : aucun secret durable dans Nexus, aucune configuration de Hermes à changer.
+- **L6** : canal éteint par défaut (`NEXUS_CHAT_HERMES_GATEWAY`), `NEXUS_HERMES_BIN` exigé (§4.2). Raison : rien ne parle à Hermes sans un réglage que Loïc voit.
+- **L7** : jamais `--start` ni `--recover` ; URL locale seulement ; pas d'`Origin` ; passerelle plus vieille que la CLI refusée ; profil `default` seul tant que le relevé ne dit pas lire le profil (§4.3). Raison : Nexus ne démarre ni ne redémarre un service de Loïc.
+- **L8** : liste blanche de neuf méthodes ; `client.capabilities` jamais envoyé ; `-32601` à toute question du serveur (§4.4). Raison : le ticket a une pleine autorisation interactive ; Nexus n'en utilise qu'une tranche.
+- **L9** : approbations de Hermes non relayées dans ce lot (§2, §5.1). Raison : répondre à une approbation de commande depuis Nexus est un nouveau pouvoir ; il passera par ADR-019.
+- **L10** : pas de flux mot à mot ; relecture par `prompt.receipt` et `session.transcript` ; interface qui relit toutes les 2 s pendant l'attente (§4.6, §9). Raison : le WebSocket de Nexus ne porte que des références.
+- **L11** : machine d'état, un message en cours par discussion (en base), aucune retentative après envoi sauf la demande unique sous le même `submission_id` si sa déduplication est relevée, retentatives avant envoi bornées à 60 s, 30 envois par heure (§4.5, §4.8). Raison : un tour coûte un appel de modèle, et un envoi tardif surprendrait.
+- **L12** : Arrêter, Clore le tour perdu et Abandonner sont des gestes de Loïc ; un message `unknown` tient la discussion jusqu'à l'un d'eux ou une relecture qui conclut (§4.5, §4.7). Raison : rien ne se décide seul chez Hermes, et un tour peut encore tourner.
+- **L13** : toutes les routes du chat réservées aux humains (§5.2). Raison : messages privés de Loïc, et pas d'agent qui écrive par Nexus.
+- **L14** : la lecture de la passerelle côté Telegram passe par le lecteur du lot 1 élargi à `telegram` `dm`, sur réglage, après relevé ; `tui` jamais admis (§4.10). Raison : un seul lecteur de `state.db`, déjà éprouvé.
+- **L15** : le go d'un envoi à un tiers est le clic de Loïc sur le texte exact, au moment de l'envoi ; pas d'approbation qui déclenche un envoi ; règles fixées dès ce lot, canal au lot 3 (§5.1). Raison : « valider ne déclenche rien » reste vrai.
+- **L16** : limite assumée : Nexus ne filtre pas les outils de Helios pendant un tour (§5.1). Raison : brider les outils rendrait Helios inutile ; la limite est celle de Telegram aujourd'hui.
+- **L17** : le message sortant est la trace ; rien dans le journal d'événements (§5.3). Raison : le journal est lisible par les agents.
+- **L18** : migration `0012_chats`, `channel` sans CHECK, `tasks` inchangée (§6). Raison : une table de vérité ne se reconstruit pas pour ajouter un canal ; la référence stable suffit.
+- **L19** : aucun message WebSocket pour le chat (§8). Raison : C10.
+- **L20** : bascule Discussions / Sessions lues dans la vue Conversations ; recherche en deux groupes (§9). Raison : deux natures de données, deux paginations.
+- **L21** : sept PR, `architect` pour 1, 2, 3, 4 et 6 ; les gestes (PR 4) avant la vue (PR 5), pour qu'un tour perdu ait une sortie dès que le travailleur existe (§11).
+- **L22** : preuve réelle de la PR 3 déclenchée par le fil principal (un tour de Helios, question sans outil). Raison : ADR-023 D8 (aucune CI ne lance de modèle) et la carte blanche de fin de projet (runs réels faits par l'agent) ; un seul tour, sur le modèle déjà configuré pour Helios.
+
+## 13. Questions qui reviennent à Loïc
+
+Rien ne bloque le lot 2 : il n'exige ni connexion, ni jeton, ni achat, ni configuration de Hermes. Restent à Loïc (ADR-024, « Ce qui reste à Loïc ») :
+
+1. **Le canal du contact de tiers** (lot 3, critère de sortie « un rendez-vous réel pris depuis Nexus ») : WhatsApp par l'API officielle (numéro dédié, modèles approuvés par Meta, webhook entrant : achat et compte possibles) ou par le pont WhatsApp de la passerelle Hermes (`hermes whatsapp` ; Hermes propose aussi `hermes whatsapp-cloud`, l'API officielle). **Non vérifié** : que le pont soit une bibliothèque non officielle sur le numéro personnel (risque de bannissement, SECURITY §8) et qu'il soit déjà appairé chez Loïc (aucun fichier de configuration n'a été lu), ou le mail (Phase 4, OAuth Gmail). C'est un choix de compte et de risque : **il bloque la sortie de la Phase 3, pas ce lot**.
+2. Si Loïc préfère que Nexus **démarre** la passerelle quand elle est arrêtée (`attach --start`), il le dit ; par défaut Nexus ne démarre rien (L7).
+
+Le reste est tranché ci-dessus.
+
+## 14. Conditions d'arrêt
+
+1. **Relevé §4.9, point 4** : si la déduplication par `submission_id` ne tient pas d'une connexion à l'autre, la PR 3 garde « aucune nouvelle demande après envoi » (§4.5, point 5) et le note ; si elle ne tient pas même sur une connexion, toute perte après envoi donne `unknown`.
+2. **Relevé §4.9, points 1 et 2** : si `attach` sans option ne rend pas de ticket utilisable par un client externe (refus, `ticket_unavailable` permanent) ou si `session.create` n'admet pas `tui`, on s'arrête avant la PR 3 : le choix L5 est rouvert (canal de contrôle, ou serveur d'API avec une clé, ce qui reviendrait à Loïc).
+3. **Coût d'`attach`** : si une connexion (processus Python, environ 2 s mesurés pour `hermes kanban`) dépasse 10 s en médiane sur la machine de Loïc, on mesure et on tranche (canal de contrôle direct) avant la PR 4.
+4. **PR 6** : ids `telegram` hors motif ou signalés par `redact`, ou doublons (P2) et inversions (P3) du lot 1 présents dans les sessions `telegram` `dm` sans dédoublonnage ni suivi des trous qui tiennent dans la PR → la PR s'arrête, notée dans l'issue ; aucune règle de masquage n'est assouplie pour eux.
+5. **Version de Hermes** : le protocole est relevé sur v0.23.2 ; une montée de version qui change une méthode de la liste blanche fait passer le canal `incompatible` (`runtime.describe`), jamais un envoi à l'aveugle.
+
+## 15. Fichiers et tailles (seuils de 400 et 600 lignes)
+
+Nouveaux (serveur) : `server/src/nexus/chats/__init__.py`, `models.py`, `settings.py`, `api.py` (routes de lecture), `api_send.py` (envoi et gestes), `store.py` (écritures, machine d'état), `states.py` (fonction pure des transitions), `queries.py`, `gateway_cli.py` (`attach`), `gateway_client.py` (JSON-RPC, liste blanche), `sender.py`, `loop.py` ; `server/src/nexus/fts_tables.py` ; migration `server/src/nexus/migrations/versions/0012_chats.py`. Chacun visé sous 250 lignes.
+
+Modifiés (taille actuelle) : `server/src/nexus/app.py` (276 : boucle du chat, routeurs), `server/src/nexus/config.py` (347 : un appel à `chats/settings.py` ; en PR 6, `telegram` dans `HERMES_SOURCES_ADMITTED`), `server/src/nexus/permissions.py` (99 : `check_chats`), `server/src/nexus/conversations/refs.py` (51), `server/src/nexus/conversations/to_task.py` (52), `server/src/nexus/conversations/models.py` (164 : le filtre part vers `fts_tables.py`), `server/src/nexus/migrations/env.py`, `server/pyproject.toml` (`websockets` en dépendance directe), les sept tests de migration.
+
+Interface : nouveaux fichiers sous `web/src/conversations/chats/` (§9) ; modifiés `web/src/conversations/ConversationsView.tsx` (184), `web/src/conversations/ConversationSearch.tsx`, `web/src/conversations/SourcesPanel.tsx`, `web/src/tasks/TaskPaneOrigin.tsx` (25).
+
+Tests : `server/tests/test_chats_*.py`, `server/tests/chats_support.py` (faux `hermes`, fausse passerelle), `web/src/conversations/chats/*.test.tsx`, un e2e Playwright.
+
+Docs : `DECISIONS.md` (ADR-027), `docs/DATA-MODEL.md` §2.7, §2.8, §6 ; `docs/SECURITY.md` §2, §3, §4 ; `docs/INTEGRATIONS.md` §3 et la matrice ; `docs/ARCHITECTURE.md` §3.2 ; `docs/EVENT-PROTOCOL.md` §6 ; `docs/VIEWS.md` §3 ; `docs/ROADMAP.md` (statut).
