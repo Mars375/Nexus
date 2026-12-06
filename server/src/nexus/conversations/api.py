@@ -1,8 +1,11 @@
-"""Read API of the conversation index (ADR-025, PR 4): list, detail, thread, search, sources.
+"""API of the conversation index (ADR-025): list, detail, thread, search, sources (PR 4), the
+place of a message and a task born from a message (PR 7, D12).
 
 Every route needs a token (ADR-020) **and** a human actor (D11, C10): the router dependency
 refuses an agent with 403 `human_only` before any validation or read, so an agent learns
-nothing, not even whether a handle exists. Every successful answer carries
+nothing, not even whether a handle exists. One exception to the order, not to the refusal: a
+malformed JSON body on the POST is decoded, and refused with 422 `json_invalid`, by FastAPI
+before the dependencies run (nothing is read, nothing echoed). Every successful answer carries
 `Cache-Control: no-store` (O11; an error builds its own answer, with fixed words only): a
 message body kept in a browser or WebView cache would outlive the purge. Nothing is masked
 here: everything returned was masked at ingestion. No received value (query, cursor, handle,

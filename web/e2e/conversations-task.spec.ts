@@ -39,9 +39,9 @@ test('du message à la tâche, puis de la tâche au message', async ({ page }) =
   await page.keyboard.type('Répondre à la question e2e')
   await page.keyboard.press('Tab')
   await page.keyboard.type('La question a sa réponse')
+  await page.screenshot({ path: 'e2e/screenshots/conversations-task-dialog.png' })
   await dialog.getByRole('button', { name: 'Créer la tâche' }).click()
   await expect(dialog).toBeHidden()
-  await page.screenshot({ path: 'e2e/screenshots/conversations-task-created.png' })
 
   await page.getByRole('button', { name: 'Ouvrir' }).click()
   const pane = page.getByRole('complementary', { name: 'Détail de Répondre à la question e2e' })

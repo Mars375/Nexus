@@ -439,3 +439,6 @@ Chaque tâche finit par ses tests verts et un commit ; le hook n'exécute que le
 - **Cas 31** : l'ordre `UPDATE` avant `DELETE` est vérifié par la connexion enregistreuse déjà utilisée par le fichier (`Recording`), pas par `set_trace_callback`.
 - **Interface** : libellé « Prochaine action (facultatif) » au lieu d'un texte d'aide (le libellé seul nomme le champ) ; brouillons dans `messageDrafts.ts` (règle Fast Refresh d'oxlint) ; `Dialog` gagne une option `wide` pour les deux colonnes ; cas 33 à 38 testés à travers `ConversationThread` monté, puisque les brouillons y vivent.
 - **Cas 40** : `MessageLocator` est testé sur le vrai `location.replace` de jsdom (hash final, `history.length` inchangé), sans le remplacer.
+- **Place d'un message** : `useMessagePlace` n'a pas `staleTime: Infinity` et prend `gcTime: 0` : l'e2e a montré qu'une place gardée en cache survivait à la purge du message (le lien menait encore au fil).
+- **Playwright** : `web/playwright.config.ts` gagne le projet `conversations-task` (dépend de `work`), absent du tableau du §3.
+- **README** : aucune liste de routes ni de migrations n'y figure ; rien à changer.
