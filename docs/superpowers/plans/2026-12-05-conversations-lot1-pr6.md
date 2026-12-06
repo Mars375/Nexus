@@ -87,7 +87,7 @@ Toutes **choisies par l'agent sous la délégation totale de Loïc du 2026-11-25
     Aucun cas en `cli` ; c'est un préalable à l'ouverture d'une autre source (P6).
   - `sessions.auto_archived` (non cité par le cadrage, à 0 partout) est filtré comme `archived` : une session que Hermes range d'elle-même n'est pas lue. La colonne entre dans les colonnes exigées.
 - **P3 — La fenêtre se calcule par la jointure filtrée par source**, jamais par `min(id) WHERE timestamp >= ?` : 3,3 ms au lieu de 2,3 s, et aucune lecture des pages de contenu de 554 Mo. Comme `id` et `timestamp` ne suivent pas toujours le même ordre, chaque message est jugé sur son propre `timestamp` contre la rétention (code `old`).
-  - Limite connue : un message sauté `old` au-dessus de `window_from_id` n'est pas relu si la rétention s'élargit ensuite. Aucun cas en `cli`, puisqu'il n'y a pas d'inversion.
+  - Limite connue : un message sauté `old` au-dessus de `window_from_id` n'est pas relu si la rétention s'élargit ensuite. De même, un message purgé par l'âge entre deux ids gardés (dates inversées : ids 1, 2, 3 datés J−2, J−20, J−1) laisse `window_from_id` inchangé, et un élargissement ne le relit pas. Aucun cas en `cli`, puisqu'il n'y a pas d'inversion. Le suivre demanderait de garder les trous de couverture (relecture CodeRabbit de #227) ; ce sera fait avec l'ouverture d'une autre source (P6).
 - **P4 — `schema_version` n'est pas lu.** Le §5.3 dit à la fois « une autre `schema_version` que 33 est seulement journalisée » et « aucune autre table que `sessions` et `messages` n'est citée » : c'est contradictoire, puisque `schema_version` est une troisième table. Le code ne cite que `sessions` et `messages`.
   - Le garde-fou est le contrôle des colonnes (`PRAGMA table_info`). S'y ajoute un contrôle de type : `messages.id` doit être déclaré `INTEGER` et clé primaire.
   - Il manque une colonne, ou `messages.id` ne convient pas → `incompatible`, code `schema_columns`.
@@ -449,7 +449,7 @@ Tests changés par construction (comme à la PR 3) :
 
 ## 11. Tâches dans l'ordre (TDD : le test d'abord, rouge, puis le code)
 
-Chaque tâche finit par `uv run --directory server pytest tests/test_conversations_*.py -q` vert et un commit. Le hook n'exécute que les tests liés.
+Chaque tâche finit par `(cd server && uv run pytest tests/test_conversations_*.py -q)` vert et un commit. Le hook n'exécute que les tests liés.
 
 ### Tâche 1 — Réglage des sources Hermes
 - [x] Tests dans `test_conversations_settings.py` : défaut `("cli",)` ; vide et blancs = défaut ; `cli,cli` → `("cli",)` ; `acp`, `CLI`, `cli,`, `,`, `cli,telegram`, `cli,acp` et `x` × 9 refusés avec **le même** message, qui nomme la variable et ne contient aucune des valeurs reçues ; `Settings(conv_hermes_sources=())` et `("acp",)` refusés.
@@ -518,7 +518,7 @@ Chaque tâche finit par `uv run --directory server pytest tests/test_conversatio
   - lecture seule de `NEXUS_CONV_HERMES_DB` (`state.db`), et seulement quand Hermes tourne (P1) ;
   - source `cli` seule (`NEXUS_CONV_HERMES_SOURCES`), en `dm` ou sans type, ni archivée (`archived`, `auto_archived`) ni cachée ;
   - messages `user` (`auteur non vérifié`) et `assistant` (`helios` pour `NEXUS_HERMES_PROFILE`, sinon `hermes`) ; sautés : outils, `session_meta`, `display_kind` non vide, résumés de compression, lignes remplacées ;
-  - limites : réécritures en place et titre changé après le dernier message non suivis ; une session désarchivée n'est pas relue (désactiver puis réactiver la source la fait relire) ;
+  - limites : réécritures en place et titre changé après le dernier message non suivis ; une session désarchivée n'est pas relue (la relire : désactiver la source, attendre la purge qui efface son index et son curseur, puis la réactiver ; réactivée avant, `plan_hermes` reprend après `last_row_id`) ;
   - retirer la mention « Hermes (PR 6) à venir ».
 - [x] `docs/SECURITY.md` §2 : Hermes en lecture seule (`mode=ro`, `query_only`, aucun `PRAGMA` d'écriture), connexion jamais ouverte quand le WAL manque, colonnes nommées sur deux tables.
 - [x] `README.md` : la ligne des conversations cite `NEXUS_CONV_HERMES_SOURCES` (`cli` seul admis).
