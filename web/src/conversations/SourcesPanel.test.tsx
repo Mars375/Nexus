@@ -36,7 +36,7 @@ test('a compact line per enabled source, Hermes disabled only in the detail', ()
       page={page([
         source({}),
         source({ source: 'codex', conversations: 1 }),
-        source({ source: 'hermes', enabled: false, state: 'disabled', code: 'reader_not_shipped', message: 'lecteur Hermes pas encore livré : réglage ignoré' }),
+        source({ source: 'hermes', enabled: false, state: 'disabled', conversations: 0 }),
       ])}
       stale={false}
     />,
@@ -47,7 +47,7 @@ test('a compact line per enabled source, Hermes disabled only in the detail', ()
   expect(lines[1]).toHaveTextContent('Codex · À jour · passe il y a 0 s · 1 conversation')
   const hermes = screen.getByRole('row', { name: /Hermes/ })
   expect(hermes).toHaveTextContent('Désactivée')
-  expect(hermes).toHaveTextContent('lecteur Hermes pas encore livré')
+  expect(hermes).toHaveTextContent('NEXUS_CONV_HERMES_DB')
 })
 
 test('every source disabled: the empty state says what to set', () => {

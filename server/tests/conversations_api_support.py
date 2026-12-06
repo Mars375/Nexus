@@ -83,7 +83,8 @@ def message_ids(client, ref: str) -> list[int]:
 def without_roots(client) -> None:
     """Take every source setting away, as Loïc removing the environment variables would."""
     state = client.app.state.conversations
-    state.settings = replace(state.settings, conv_claude_root=None, conv_codex_root=None)
+    state.settings = replace(state.settings, conv_claude_root=None, conv_codex_root=None,
+                             conv_hermes_db=None)
 
 
 def detail(res) -> dict:

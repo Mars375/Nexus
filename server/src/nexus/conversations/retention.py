@@ -30,9 +30,13 @@ PURGE_EVERY = timedelta(hours=24)
 BATCH = 500
 CHECKPOINT_TIMEOUT = 0.25  # seconds: a reader must not hold the checkpoint (and writers) for 5 s
 CODES = frozenset({"db_busy", "db_error", "stopping"})
-# The sources with a reader: only their rows go by absence and by retention. Hermes rows are
-# neither read nor purged until its reader lands (PR 6).
-READ_SOURCES = ("claude-code", "codex")
+# The sources with a reader: only their rows go by absence and by retention.
+READ_SOURCES = ("claude-code", "codex", "hermes")
+# The lowest Hermes message id still held at or after the threshold (plan PR 6 §5).
+_HERMES_LOWEST = text(
+    "SELECT min(CAST(m.external_id AS INTEGER)) FROM conversation_messages m "
+    "JOIN conversations c ON c.id = m.conversation_id "
+    "WHERE c.source = 'hermes' AND m.at >= :threshold")
 _REBUILD = "INSERT INTO conversation_fts(conversation_fts) VALUES('rebuild')"
 _RECOUNT = text(
     "UPDATE conversations SET "
@@ -109,6 +113,22 @@ def _drop_source(factory, source: str, state, stopping, result) -> None:
     state.absent_passes.pop(source, None)
 
 
+def drop_source(factory: sessionmaker[Session], source: str, state: ProcessState,
+                stopping: threading.Event) -> PurgeResult:
+    """Every row and cursor of `source`, outside the daily purge (Hermes: a replaced base, P11).
+    Never raises a DB error; whatever was deleted raises `rebuild_pending`."""
+    result = PurgeResult()
+    try:
+        _drop_source(factory, source, state, stopping, result)
+    except _Stopped:
+        result.complete, result.code = False, "stopping"
+    except Exception as exc:  # noqa: BLE001 - logged by fixed code only (ADR-006)
+        result.complete, result.code = False, _code(exc)
+    if result.messages or result.conversations or result.cursors:
+        state.rebuild_pending = True
+    return result
+
+
 def _drop_missing(factory, now: datetime, state, stopping, result) -> None:
     cutoff = now.astimezone(UTC) - MISSING_GRACE
     # Only a source whose listing this very pass judged complete may lose a conversation: a
@@ -161,9 +181,34 @@ def _apply_retention(factory, threshold: datetime, state, stopping, result) -> N
                 session.execute(update(ConversationCursor).where(
                     ConversationCursor.source == source, ConversationCursor.path_key == key,
                 ).values(covered_since=threshold))
+    if stopping.is_set():
+        raise _Stopped
+    _raise_hermes_window(factory, bound)
     for source in READ_SOURCES:
         _delete_messages(factory, "c.source = :source AND m.at < :threshold",
                          {"source": source, "threshold": bound}, state, stopping, result)
+
+
+def _raise_hermes_window(factory, bound: str) -> None:
+    """`window_from_id` of the Hermes cursor moves up to the lowest id kept, or past
+    `last_row_id` when none is left, before any deletion: a stop in between only shrinks the
+    covered range (read again later), never leaves a hole in it (plan PR 6 §5)."""
+    with factory.begin() as session:
+        row = session.execute(select(
+            ConversationCursor.path_key, ConversationCursor.window_from_id,
+            ConversationCursor.last_row_id).where(
+            ConversationCursor.source == "hermes",
+            ConversationCursor.window_from_id.is_not(None))).first()
+        if row is None:
+            return
+        path_key, window_from, last = row
+        lowest = session.execute(_HERMES_LOWEST, {"threshold": bound}).scalar()
+        if lowest is None:
+            lowest = (last or 0) + 1
+        if lowest > window_from:
+            session.execute(update(ConversationCursor).where(
+                ConversationCursor.source == "hermes", ConversationCursor.path_key == path_key,
+            ).values(window_from_id=lowest))
 
 
 def purge(factory: sessionmaker[Session], *, now: datetime, retention_days: int,

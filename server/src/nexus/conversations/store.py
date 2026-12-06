@@ -40,6 +40,7 @@ def _upsert_cursor(session: Session, source: str, cursor: CursorWrite, now: date
         "byte_offset": cursor.byte_offset, "head_sha256": cursor.head_sha256,
         "covered_since": cursor.covered_since, "state": cursor.state, "updated_at": now,
         "session_external_id": cursor.session_external_id,
+        "last_row_id": cursor.last_row_id, "window_from_id": cursor.window_from_id,
     }
     stmt = insert(ConversationCursor).values(source=source, path_key=cursor.path_key, **values)
     session.execute(stmt.on_conflict_do_update(
@@ -56,39 +57,61 @@ def _session_fields(current_title: str | None, meta: SessionMeta | None) -> dict
         fields["workspace"] = meta.workspace
     if meta.git_branch is not None:
         fields["git_branch"] = meta.git_branch
+    if meta.channel is not None:
+        fields["channel"] = meta.channel
     return fields
+
+
+def _write_conversation(session: Session, source: str, external_id: str,
+                        meta: SessionMeta | None, messages: list[ParsedMessage],
+                        now: datetime) -> bool:
+    """Add the messages of one session and recount it; False when no conversation exists."""
+    if messages:  # a conversation is only born with its first message
+        session.execute(insert(Conversation).values(
+            source=source, external_id=external_id, message_count=0, measured_at=now,
+        ).on_conflict_do_nothing(index_elements=["source", "external_id"]))
+    row = session.execute(select(Conversation.id, Conversation.title).where(
+        Conversation.source == source, Conversation.external_id == external_id)).first()
+    if row is None:
+        return False
+    conversation_id, title = row
+    if messages:
+        session.execute(insert(ConversationMessage).values([
+            {"conversation_id": conversation_id, "external_id": m.external_id,
+             "role": m.role, "author": m.author, "at": m.at, "body": m.body,
+             "truncated": m.truncated, "redacted": m.redacted, "model": m.model}
+            for m in messages
+        ]).on_conflict_do_nothing(index_elements=["conversation_id", "external_id"]))
+    count, first, last = session.execute(select(
+        func.count(), func.min(ConversationMessage.at), func.max(ConversationMessage.at),
+    ).where(ConversationMessage.conversation_id == conversation_id)).one()
+    session.execute(update(Conversation).where(Conversation.id == conversation_id).values(
+        message_count=count, started_at=first, last_message_at=last, measured_at=now,
+        missing_since=None, **_session_fields(title, meta)))
+    return True
 
 
 def write_batch(factory: sessionmaker[Session], *, source: str, external_id: str,
                 session_meta: SessionMeta | None, messages: list[ParsedMessage],
                 cursor: CursorWrite, now: datetime) -> None:
     with factory.begin() as session:
-        if messages:  # a conversation is only born with its first message
-            session.execute(insert(Conversation).values(
-                source=source, external_id=external_id, message_count=0, measured_at=now,
-            ).on_conflict_do_nothing(index_elements=["source", "external_id"]))
-        row = session.execute(select(Conversation.id, Conversation.title).where(
-            Conversation.source == source, Conversation.external_id == external_id)).first()
-        if row is not None:
-            conversation_id, title = row
-            if messages:
-                session.execute(insert(ConversationMessage).values([
-                    {"conversation_id": conversation_id, "external_id": m.external_id,
-                     "role": m.role, "author": m.author, "at": m.at, "body": m.body,
-                     "truncated": m.truncated, "redacted": m.redacted, "model": m.model}
-                    for m in messages
-                ]).on_conflict_do_nothing(index_elements=["conversation_id", "external_id"]))
-            count, first, last = session.execute(select(
-                func.count(), func.min(ConversationMessage.at), func.max(ConversationMessage.at),
-            ).where(ConversationMessage.conversation_id == conversation_id)).one()
-            session.execute(update(Conversation).where(Conversation.id == conversation_id).values(
-                message_count=count, started_at=first, last_message_at=last, measured_at=now,
-                missing_since=None, **_session_fields(title, session_meta)))
-        elif session_meta is not None and session_meta.title is not None \
+        exists = _write_conversation(session, source, external_id, session_meta, messages, now)
+        if not exists and session_meta is not None and session_meta.title is not None \
                 and cursor.state == "ok":
             # No conversation can hold this title yet: read the file again from 0 once it
             # changes, so the title is not lost when the first message arrives.
             cursor = replace(cursor, byte_offset=0)
+        _upsert_cursor(session, source, cursor, now)
+
+
+def write_groups(factory: sessionmaker[Session], *, source: str,
+                 groups: list[tuple[str, SessionMeta | None, list[ParsedMessage]]],
+                 cursor: CursorWrite, now: datetime) -> None:
+    """Several sessions and the cursor in one transaction (Hermes: one batch, ordered by
+    `messages.id`, mixes sessions). An error anywhere leaves nothing of the batch."""
+    with factory.begin() as session:
+        for external_id, meta, messages in groups:
+            _write_conversation(session, source, external_id, meta, messages, now)
         _upsert_cursor(session, source, cursor, now)
 
 

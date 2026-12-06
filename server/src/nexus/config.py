@@ -67,6 +67,17 @@ def _default_data_dir() -> Path:
 
 
 _HERMES_PROFILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# The Hermes session sources the conversation reader may read (plan PR 6, P6): a closed list.
+# Only `cli` for now: the 70-character ids of the others are masked in a provenance reference,
+# and only they hold duplicated rows. Opening another one takes a PR with a survey.
+HERMES_SOURCES_ADMITTED: tuple[str, ...] = ("cli",)
+# The default stays `cli` even once the admitted list grows: opening a source is a choice.
+HERMES_SOURCES_DEFAULT: tuple[str, ...] = ("cli",)
+_HERMES_SOURCES_MAX = 8
+_HERMES_SOURCES_MESSAGE = (
+    "NEXUS_CONV_HERMES_SOURCES : liste de sources Hermes séparées par des virgules ; "
+    "seule cli est admise pour l'instant"
+)
 _ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:[0-9]{1,5})?")
 
 
@@ -176,6 +187,23 @@ def _env_root(name: str) -> Path | None:
     return Path(raw) if raw.strip() else None
 
 
+def _env_hermes_sources() -> tuple[str, ...]:
+    """`NEXUS_CONV_HERMES_SOURCES`: absent or blank is `cli`; otherwise a comma list of admitted
+    sources, merged and sorted. Any other value is refused with a fixed message (ADR-006)."""
+    raw = (os.environ.get("NEXUS_CONV_HERMES_SOURCES") or "").strip()
+    if not raw:
+        return HERMES_SOURCES_DEFAULT
+    items = [item.strip() for item in raw.split(",")]
+    if len(items) > _HERMES_SOURCES_MAX or any(i not in HERMES_SOURCES_ADMITTED for i in items):
+        raise ValueError(_HERMES_SOURCES_MESSAGE)
+    return tuple(sorted(set(items)))
+
+
+def _hermes_sources_admitted(value: object) -> bool:
+    return (isinstance(value, tuple) and 0 < len(value) <= _HERMES_SOURCES_MAX
+            and all(isinstance(i, str) and i in HERMES_SOURCES_ADMITTED for i in value))
+
+
 def _is_plain_origin(origin: str) -> bool:
     """Une origine sûre : schéma://hôte[:port] exactement (jamais `null`, chemin, identifiants)."""
     return _ORIGIN.fullmatch(origin) is not None
@@ -217,6 +245,7 @@ class Settings:
     conv_claude_root: Path | None = None
     conv_codex_root: Path | None = None
     conv_hermes_db: Path | None = None
+    conv_hermes_sources: tuple[str, ...] = HERMES_SOURCES_DEFAULT
     conv_poll_seconds: int = 60
     conv_since_days: int = 31
     conv_retention_days: int = 31
@@ -247,6 +276,8 @@ class Settings:
                 raise ValueError(number.message)
         if self.conv_since_days > self.conv_retention_days:
             raise ValueError(_CONV_WINDOW_MESSAGE)
+        if not _hermes_sources_admitted(self.conv_hermes_sources):
+            raise ValueError(_HERMES_SOURCES_MESSAGE)  # never the received value
 
     @property
     def loopback_host(self) -> str:
@@ -309,6 +340,7 @@ class Settings:
             conv_claude_root=_env_root("NEXUS_CONV_CLAUDE_ROOT"),
             conv_codex_root=_env_root("NEXUS_CONV_CODEX_ROOT"),
             conv_hermes_db=_env_root("NEXUS_CONV_HERMES_DB"),
+            conv_hermes_sources=_env_hermes_sources(),
             conv_poll_seconds=_env_number("conv_poll_seconds", 60),
             conv_since_days=_env_number("conv_since_days", 31),
             conv_retention_days=_env_number("conv_retention_days", 31),

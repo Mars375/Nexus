@@ -47,6 +47,7 @@ class SessionMeta:
     title_kind: str | None = None  # "custom" | "ai"
     workspace: str | None = None
     git_branch: str | None = None
+    channel: str | None = None  # Hermes only: the source of the session (`cli`)
 
     def merge(self, *, title: str | None = None, title_kind: str | None = None,
               workspace: str | None = None, git_branch: str | None = None) -> SessionMeta:
@@ -57,6 +58,7 @@ class SessionMeta:
             title_kind if replace else self.title_kind,
             workspace or self.workspace,
             git_branch or self.git_branch,
+            self.channel,
         )
 
 
@@ -68,9 +70,11 @@ class CursorWrite:
     mtime_ns: int
     byte_offset: int
     head_sha256: str
-    covered_since: datetime
+    covered_since: datetime | None  # files only (None for Hermes)
     state: str
     session_external_id: str | None = None  # Codex only: the id of its `session_meta`
+    last_row_id: int | None = None  # Hermes only: the highest `messages.id` covered
+    window_from_id: int | None = None  # Hermes only: the lowest `messages.id` covered
 
 
 @dataclass

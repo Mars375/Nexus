@@ -62,7 +62,7 @@ export function stateLabel(state: string, pollSeconds: number): { label: string;
 }
 
 export const DISABLED_HELP =
-  'Aucun réglage : règle NEXUS_CONV_CLAUDE_ROOT (ou NEXUS_CONV_CODEX_ROOT) puis redémarre le serveur.'
+  'Aucun réglage : règle NEXUS_CONV_CLAUDE_ROOT (ou NEXUS_CONV_CODEX_ROOT, NEXUS_CONV_HERMES_DB) puis redémarre le serveur.'
 
 export const goneText = (retentionDays: number): string =>
   "Cette conversation n'est plus dans l'index : session supprimée à la source, plus vieille que " +
