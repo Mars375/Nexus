@@ -184,7 +184,7 @@ Gestes de Loïc : **Réessayer** n'existe que pour `failed` (rien n'est parti) e
 ### 4.7 Arrêter un tour, clore un tour perdu (L12)
 
 - **Arrêter** (`admitted`, ou `unknown` avec `reply_timeout`) : `session.interrupt` sur la session de la discussion. Le message passe `cancelled` quand le reçu dit `terminal` ; une réponse partielle relue est rangée telle quelle, marquée par l'état du message sortant. C'est la sortie d'un tour suspendu sur une question restée ouverte (§0.5).
-- **Clore le tour perdu** (`unknown` avec `turn_lost`) : `prompt.resolve_unknown` avec l'`admission_id` et l'`execution_generation` lus dans le reçu ; le message passe `lost`, la discussion redevient libre. Un rejeu exact rend le même accusé (idempotent côté Hermes).
+- **Clore le tour perdu** (`unknown` avec `turn_lost`) : `prompt.resolve_unknown` avec l'`admission_id` (gardé) et l'`execution_generation`, que la route relit par un `prompt.receipt` juste avant (la génération n'est jamais stockée : elle change d'un redémarrage de Hermes à l'autre) ; le message passe `lost`, la discussion redevient libre. Un rejeu exact rend le même accusé (idempotent côté Hermes).
 - **Abandonner** (`unknown`, tout code) : côté Nexus seulement, le message passe `abandoned` et la discussion redevient libre (§4.5).
 - Ces gestes sont des actions de Loïc, jamais du travailleur seul.
 
@@ -327,7 +327,7 @@ Toutes les routes : jeton exigé (ADR-020), `human_only` d'abord (§5.2), `Cache
 | `POST /api/chats/messages/{ref}/retry` | `failed` | repasse `queued`, même `submission_id` |
 | `POST /api/chats/messages/{ref}/readback` | `unknown` (`reply_timeout`, `submit_lost`, `restart_in_flight`, `foreign_rows`) | une passe de relecture, jamais un envoi (§4.6) |
 | `POST /api/chats/messages/{ref}/stop` | `admitted`, `unknown` (`reply_timeout`) | `session.interrupt` |
-| `POST /api/chats/messages/{ref}/resolve-lost` | `unknown` (`turn_lost`) | `prompt.resolve_unknown`, puis `lost` |
+| `POST /api/chats/messages/{ref}/resolve-lost` | `unknown` (`turn_lost`) | `prompt.receipt` (génération courante), `prompt.resolve_unknown`, puis `lost` |
 | `POST /api/chats/messages/{ref}/abandon` | `unknown` | `abandoned`, côté Nexus seulement |
 
 Hors de l'état admis : 409 `wrong_state`. Chaque geste est idempotent : le refaire sur un message déjà passé à l'état suivant rend l'état courant.
@@ -380,7 +380,7 @@ Cas limites, à écrire avant le code (dans cet ordre de priorité) :
 5. **Redémarrage** : `queued` → `failed`, `submitting` → `unknown`, `admitted` → relecture reprise sans nouveau `prompt.submit`.
 6. **Relecture** : lignes `assistant` gardées, outils, `display_kind` et lignes vides sautés ; relue deux fois, chaque ligne écrite une fois (`hermes_row_id`) ; réponse au-delà de 16 000 caractères coupée, `truncated` ; secret semé dans la réponse masqué avant le stockage et dans la FTS.
 7. **Masquage sortant** : un secret dans le texte → 409 `redaction_confirm_required` sans écriture ; avec confirmation, le texte stocké **et** la trame `prompt.submit` portent `[REDACTED]` (même chaîne).
-8. **Tour perdu et issue inconnue** : reçu `unknown` → `turn_lost`, envoi suivant 409 `turn_unsettled`, `resolve-lost` envoie l'`admission_id` et la génération lus, message `lost`, discussion libérée. De même `reply_timeout`, `submit_lost` et `restart_in_flight` tiennent la discussion jusqu'à Relire (qui conclut), Arrêter ou Abandonner ; `readback` sans `admission_id` ne fait que parcourir le transcript (la fausse passerelle compte zéro `prompt.submit`) ; le premier message d'une session neuve se relit depuis un curseur nul.
+8. **Tour perdu et issue inconnue** : reçu `unknown` → `turn_lost`, envoi suivant 409 `turn_unsettled`, `resolve-lost` relit le reçu puis envoie l'`admission_id` et la génération lue, message `lost`, discussion libérée. De même `reply_timeout`, `submit_lost` et `restart_in_flight` tiennent la discussion jusqu'à Relire (qui conclut), Arrêter ou Abandonner ; `readback` sans `admission_id` ne fait que parcourir le transcript (la fausse passerelle compte zéro `prompt.submit`) ; le premier message d'une session neuve se relit depuis un curseur nul.
 8 bis. **Tour suspendu** : la fausse passerelle pose une question `approval` pendant une coupure (Nexus détaché) ; aucun `result` n'est jamais envoyé, le message finit `reply_timeout`, Arrêter envoie `session.interrupt`.
 9. **Permissions** : toutes les routes `/api/chats…` et `/api/chat-channels`, avec chaque agent, rendent 403 avant 422 et 404 pour un corps bien formé ; un corps JSON mal formé rend 422 `json_invalid` avant le 403 (FastAPI décode le corps avant les dépendances, constat de la PR 7 du lot 1), sans écho ; `no-store` sur chaque réponse réussie ; `/api/chats/search` n'est pas lue comme une référence.
 10. **Données** : `0012` monte et descend ; écart de métadonnées vide dans les sept tests de migration ; suppression d'une discussion → messages et FTS vides (`secure_delete` déjà en place) ; une sauvegarde garde les discussions et reste vidée de l'index du lot 1 ; une tâche née de `nx-chatmsg-<n>` garde sa référence, « Née de » rend 404 une fois la discussion supprimée.
