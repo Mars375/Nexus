@@ -68,6 +68,13 @@ class Task(Base):
     # column-level reference, so declaring it here would make compare_metadata report a
     # remove_fk/add_fk pair.
     follows_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), index=True)
+    # Task born from an indexed message (ADR-025 D12). ON DELETE SET NULL is set in the database
+    # by migration 0011 (inline REFERENCES), not declared here, as for follows_id.
+    origin_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversation_messages.id"), index=True
+    )
+    # Stable reference, set once by conversations.to_task; never in UPDATABLE (spec §4.2).
+    origin_message_ref: Mapped[str | None] = mapped_column(String(200))
     created_by: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(AwareDateTime)
     updated_at: Mapped[datetime] = mapped_column(AwareDateTime)
