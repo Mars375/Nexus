@@ -14,7 +14,7 @@ from nexus.conversations import queries, search
 AGENTS = sorted(actors.AGENTS)
 ROUTES = ["/api/conversations", "/api/conversations/nx-conv-1",
           "/api/conversations/nx-conv-1/messages", "/api/conversations/search?q=pont",
-          "/api/conversation-sources"]
+          "/api/conversation-sources", "/api/conversations/messages/nx-msg-1"]
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def conversation_paths(app: FastAPI) -> list[tuple[str, str]]:
 
 
 def fill(path: str) -> str:
-    return path.replace("{conv_ref}", "nx-conv-1")
+    return path.replace("{conv_ref}", "nx-conv-1").replace("{msg_ref}", "nx-msg-1")
 
 
 def agents_not_refused(client, app: FastAPI) -> list[str]:
@@ -43,7 +43,7 @@ def agents_not_refused(client, app: FastAPI) -> list[str]:
 
 
 def test_every_conversation_route_refuses_every_agent(client):
-    assert len(conversation_paths(client.app)) >= 5
+    assert len(conversation_paths(client.app)) >= 7
     assert agents_not_refused(client, client.app) == []
 
 

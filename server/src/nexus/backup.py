@@ -29,7 +29,8 @@ _PARTIAL_NAME = re.compile(
     + r"(-wal|-shm|-journal)?"
 )
 
-# Messages first: their delete trigger keeps the FTS in step. A table absent from an older copy
+# Messages first (after the UPDATE that unlinks the tasks born from one, PR 7): their delete
+# trigger keeps the FTS in step. A table absent from an older copy
 # (the lifespan backs up before migrating) is skipped. Never `delete-all` before the DELETE: the
 # trigger would then send deletes for rows the index no longer has.
 _STRIP_STATEMENTS = (
@@ -93,6 +94,13 @@ def _strip_conversations(path: Path) -> None:
         present = {
             name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
+        # A task born from a message loses its index key before any DELETE, explicitly rather
+        # than through ON DELETE SET NULL, so the unlink does not depend on `foreign_keys`. The
+        # stable reference (`origin_message_ref`, `origin`) stays. Absent before 0011.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        if "origin_message_id" in columns:
+            conn.execute(
+                "UPDATE tasks SET origin_message_id = NULL WHERE origin_message_id IS NOT NULL")
         statements = [(table, sql) for table, sql in _STRIP_STATEMENTS if table in present]
         if not statements:
             return  # older than 0010: nothing to strip

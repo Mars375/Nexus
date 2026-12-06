@@ -1,8 +1,11 @@
-"""Read API of the conversation index (ADR-025, PR 4): list, detail, thread, search, sources.
+"""API of the conversation index (ADR-025): list, detail, thread, search, sources (PR 4), the
+place of a message and a task born from a message (PR 7, D12).
 
 Every route needs a token (ADR-020) **and** a human actor (D11, C10): the router dependency
 refuses an agent with 403 `human_only` before any validation or read, so an agent learns
-nothing, not even whether a handle exists. Every successful answer carries
+nothing, not even whether a handle exists. One exception to the order, not to the refusal: a
+malformed JSON body on the POST is decoded, and refused with 422 `json_invalid`, by FastAPI
+before the dependencies run (nothing is read, nothing echoed). Every successful answer carries
 `Cache-Control: no-store` (O11; an error builds its own answer, with fixed words only): a
 message body kept in a browser or WebView cache would outlive the purge. Nothing is masked
 here: everything returned was masked at ingestion. No received value (query, cursor, handle,
@@ -25,14 +28,15 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from nexus import permissions
 from nexus.auth.deps import Authenticated, authenticated_actor, get_session
 from nexus.clock import now
-from nexus.conversations import passes, queries, search, sources_view
+from nexus.conversations import passes, queries, refs, search, sources_view, to_task
 from nexus.conversations.models import Conversation, ConversationMessage
+from nexus.tasks import api as tasks_api
 
 log = logging.getLogger("nexus.conversations")
 
@@ -40,6 +44,7 @@ Source = Literal["claude-code", "codex", "hermes"]
 SessionDep = Annotated[Session, Depends(get_session)]
 Cursor = Annotated[str | None, Query()]
 _NOT_FOUND = {"code": "not_found", "message": "conversation introuvable"}
+_MESSAGE_NOT_FOUND = {"code": "not_found", "message": "message introuvable"}
 
 
 def human_actor(actor: Annotated[str, Depends(authenticated_actor)]) -> str:
@@ -86,6 +91,19 @@ class MessageOut(BaseModel):
     redacted: bool
     model: str | None
     cursor: str
+    # Stable reference at the source (`refs.message_ref`), null when its shape breaks the rule.
+    external_ref: str | None
+    source: str
+    measured_at: datetime
+
+
+class MessagePlaceOut(BaseModel):
+    """Where a message sits in its thread (PR 7 T9): handles and a cursor, never a body."""
+
+    message: str
+    conversation: str
+    thread_cursor: str
+    external_ref: str | None
     source: str
     measured_at: datetime
 
@@ -178,23 +196,25 @@ def _position(raw: str | None, kind: str, name: str) -> queries.Position | None:
 
 def conversation_out(c: Conversation) -> ConversationOut:
     return ConversationOut(
-        id=c.ref, external_ref=_external_ref(c), source=c.source, channel=c.channel, title=c.title,
+        id=c.ref, external_ref=refs.session_ref(c.source, c.external_id), source=c.source,
+        channel=c.channel, title=c.title,
         workspace=c.workspace, git_branch=c.git_branch, started_at=c.started_at,
         last_message_at=c.last_message_at, message_count=c.message_count,
         missing_since=c.missing_since, measured_at=c.measured_at)
-
-
-def _external_ref(c: Conversation) -> str:
-    prefix = {"claude-code": "claude", "codex": "codex", "hermes": "hermes"}[c.source]
-    return f"{prefix}-session:{c.external_id}"
 
 
 def message_out(m: ConversationMessage, c: Conversation) -> MessageOut:
     return MessageOut(
         id=m.ref, conversation=c.ref, role=m.role, author=m.author, at=m.at, body=m.body,
         truncated=m.truncated, redacted=m.redacted, model=m.model,
-        cursor=queries.Position(m.at.astimezone(UTC), m.id).encode("m1"), source=c.source,
+        cursor=queries.Position(m.at.astimezone(UTC), m.id).encode("m1"),
+        external_ref=refs.message_ref(c.source, c.external_id, m.external_id), source=c.source,
         measured_at=c.measured_at)
+
+
+def thread_cursor(at: datetime, message_id: int) -> str:
+    # Integer ids: nothing sits between (at, id - 1) and (at, id), so `after` starts here.
+    return queries.Position(at.astimezone(UTC), message_id - 1).encode("m1")
 
 
 @router.get("/conversations")
@@ -230,9 +250,57 @@ def search_messages(
         message=f"nx-msg-{h.id}", conversation=f"nx-conv-{h.conversation_id}",
         conversation_title=h.title, snippet=h.snippet, at=h.at, author=h.author, role=h.role,
         rank=h.score, source=h.source, measured_at=h.measured_at,
-        # Integer ids: nothing sits between (at, id - 1) and (at, id), so `after` starts here.
-        thread_cursor=queries.Position(h.at.astimezone(UTC), h.id - 1).encode("m1"),
+        thread_cursor=thread_cursor(h.at, h.id),
     ) for h in found])
+
+
+def locate(session: Session, request: Request, msg_ref: str
+           ) -> tuple[ConversationMessage, Conversation]:
+    """The message named by `msg_ref` and its conversation; one 404 for every absence."""
+    message_id = queries.parse_message_ref(msg_ref)
+    found = None if message_id is None else queries.locate_message(
+        session, message_id, _visible(request))
+    if found is None:
+        raise HTTPException(404, _MESSAGE_NOT_FOUND)
+    return found
+
+
+# Declared before `/conversations/{conv_ref}…`: `/conversations/messages/messages` matches both.
+@router.get("/conversations/messages/{msg_ref}")
+def read_message_place(msg_ref: str, request: Request, session: SessionDep) -> MessagePlaceOut:
+    with index_errors("place"):
+        message, conversation = locate(session, request, msg_ref)
+    return MessagePlaceOut(
+        message=message.ref, conversation=conversation.ref,
+        thread_cursor=thread_cursor(message.at, message.id),
+        external_ref=refs.message_ref(conversation.source, conversation.external_id,
+                                      message.external_id),
+        source=conversation.source, measured_at=conversation.measured_at)
+
+
+@router.post("/conversations/messages/{msg_ref}/tasks", status_code=201)
+def create_task_from_message(
+    msg_ref: str, body: to_task.MessageTaskIn, request: Request, session: SessionDep,
+    actor: Annotated[str, Depends(human_actor)],
+) -> tasks_api.TaskOut:
+    """A task born from a message (PR 7): nothing of the message is copied (C12)."""
+    message_id = queries.parse_message_ref(msg_ref)
+    if message_id is None:
+        raise HTTPException(404, _MESSAGE_NOT_FOUND)
+    with index_errors("to_task"):
+        try:
+            task = to_task.create_from_message(session, message_id, body, actor,
+                                               visible=_visible(request))
+            tasks_api.commit(session)
+        except to_task.MessageGone:
+            raise HTTPException(404, _MESSAGE_NOT_FOUND) from None
+        except IntegrityError as exc:
+            session.rollback()
+            if "FOREIGN KEY" not in str(exc.orig):
+                raise
+            # The message was purged between the read and the INSERT (T8).
+            raise HTTPException(404, _MESSAGE_NOT_FOUND) from None
+        return tasks_api.to_out(session, task)
 
 
 def _conversation(session: Session, request: Request, conv_ref: str) -> Conversation:

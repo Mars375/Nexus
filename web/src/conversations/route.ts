@@ -6,7 +6,13 @@
  */
 
 export type Anchor = { after: string; msg: string }
-export type ConversationsRoute = { conversation: string | null; anchor: Anchor | null; lost: boolean }
+export type ConversationsRoute = {
+  conversation: string | null
+  anchor: Anchor | null
+  lost: boolean
+  /** `#/conversations/nx-msg-N` (« Née de », PR 7 T16): a message to locate; set only on that route. */
+  message?: string
+}
 
 const BASE = '#/conversations'
 const REF = /^nx-conv-\d{1,12}$/
@@ -20,6 +26,7 @@ export function parseConversationsHash(hash: string): ConversationsRoute {
   const rest = hash.startsWith(`${BASE}/`) ? hash.slice(BASE.length + 1) : ''
   const cut = rest.indexOf('?')
   const ref = cut < 0 ? rest : rest.slice(0, cut)
+  if (cut < 0 && MSG.test(ref)) return { conversation: null, anchor: null, lost: false, message: ref }
   const conversation = REF.test(ref) ? ref : null
   if (conversation === null || cut < 0) return { conversation, anchor: null, lost: false }
   const query = new URLSearchParams(rest.slice(cut + 1))
@@ -30,6 +37,9 @@ export function parseConversationsHash(hash: string): ConversationsRoute {
   }
   return { conversation, anchor: null, lost: after !== null || msg !== null }
 }
+
+/** The « Née de » link of a task: resolved by the view into the thread opened on the message. */
+export const messageHash = (msg: string): string => `${BASE}/${msg}`
 
 export function conversationHash(ref: string | null, anchor?: Anchor | null): string {
   if (ref === null) return BASE

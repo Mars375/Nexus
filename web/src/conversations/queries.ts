@@ -1,5 +1,14 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { conversationsApi, retryConversation, retryDelay, type Conversation, type SourcesPage } from './conversationsApi'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { useRefresh } from '@/tasks/queries'
+import {
+  conversationsApi,
+  retryConversation,
+  retryDelay,
+  type Conversation,
+  type MessageTaskDraft,
+  type SourcesPage,
+} from './conversationsApi'
 
 /** Every conversation query lives under this key: a lock or a forgotten token removes them all (O6). */
 export const conversationsKey = ['conversations'] as const
@@ -72,5 +81,50 @@ export function useSearch(submitted: Submitted | null, enabled: boolean) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     ...common,
+  })
+}
+
+/** Where a message sits (the « Née de » link, PR 7 T16); under `conversationsKey`, so a lock removes it. */
+export function useMessagePlace(msg: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...conversationsKey, 'place', msg],
+    queryFn: ({ signal }) => conversationsApi.locate(msg, signal),
+    enabled,
+    refetchOnWindowFocus: false,
+    ...common,
+    // Read once per visit: a place kept in the cache would outlive the message's purge.
+    gcTime: 0,
+  })
+}
+
+/** What the owner of the drafts hears of a send; called even when no dialog is shown any more. */
+export type SendCallbacks = {
+  onCreated: (msg: string) => void
+  onFailed: (msg: string, error: unknown) => void
+  onSettled: (msg: string) => void
+}
+
+/**
+ * A task born from a message (PR 7 T7): never retried, by TanStack or by itself — the server is
+ * not idempotent, and a lost answer may hide a created task. The callbacks are the hook's own
+ * (not `mutate`'s, which TanStack drops once the caller unmounts): they always run.
+ */
+export function useCreateTaskFromMessage(callbacks: SendCallbacks) {
+  const refresh = useRefresh()
+  return useMutation({
+    mutationFn: ({ msg, draft }: { msg: string; draft: MessageTaskDraft }) => conversationsApi.createTask(msg, draft),
+    onSuccess: (task, { msg }) => {
+      toast.success(`Tâche créée : ${task.title}`, {
+        action: { label: 'Ouvrir', onClick: () => { window.location.hash = `#/travail/${task.id}` } },
+      })
+      callbacks.onCreated(msg)
+    },
+    onError: (error, { msg }) => callbacks.onFailed(msg, error),
+    onSettled: (_task, _error, { msg }) => {
+      callbacks.onSettled(msg)
+      return refresh()
+    },
+    retry: false,
+    networkMode: 'always',
   })
 }

@@ -80,6 +80,7 @@
 | `PATCH /api/tasks/<ref>` : `lead_agent`, `collaborators` | libres | libres | seulement ce qui **change** : vers soi, vers un humain ou à personne (`lead_agent`) ; ajouter soi ou un humain (`collaborators`) | 403 `assign_forbidden` |
 | `POST …/status` vers `dropped` | ✓ | ✗ | ✗ | 403 `human_only` |
 | Lire les conversations (`GET /api/conversations…`, `GET /api/conversation-sources`, ADR-025 D11) | ✓ | ✗ | ✗ | 403 `human_only`, avant toute validation (422) et toute recherche de la conversation (404) |
+| Créer une tâche depuis un message (`POST /api/conversations/messages/{nx-msg-n}/tasks`, ADR-025 D12) | ✓ | ✗ | ✗ | 403 `human_only` avant toute lecture ; seul un corps JSON mal formé donne d'abord 422 `json_invalid` (FastAPI le décode avant les dépendances), sans rien recopier. La tâche créée, elle, est lisible par tous, avec sa référence stable mais sans poignée de conversation |
 | `POST /api/events` | `actor` = acteur du jeton | idem | idem | 403 `actor_mismatch` |
 | effet `claimed` | l'émetteur devient agent principal | idem | idem (il ne désigne que lui-même) | — |
 | effet `handoff` | appliqué vers n'importe qui (sauf vers soi-même : 409 `handoff_to_self`, pour tout acteur) | idem | appliqué vers un humain, ou vers l'agent principal actuel quand c'est un autre acteur (seule la prochaine action change ; déjà agent principal, l'exécutant passe par `PATCH`) ; vers un autre agent : événement enregistré, effet non appliqué (`applied: false` + raison) | pas d'erreur de droit (409 `handoff_to_self` vers soi-même) |

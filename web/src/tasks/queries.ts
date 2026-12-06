@@ -60,7 +60,8 @@ export function useHistory(id: string) {
   })
 }
 
-function useRefresh() {
+/** Invalidates every task query (list, detail, history): shared with the Conversations view (PR 7). */
+export function useRefresh() {
   const client = useQueryClient()
   return () => client.invalidateQueries({ queryKey: tasksKey })
 }

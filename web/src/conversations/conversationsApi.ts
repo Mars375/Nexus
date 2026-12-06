@@ -1,6 +1,6 @@
 // Read API of the conversation index (ADR-025, spec §8): human only, every answer `no-store`.
 
-import { ApiError, request } from '@/api'
+import { ApiError, request, type Priority, type Task } from '@/api'
 
 export type Conversation = {
   id: string
@@ -31,6 +31,8 @@ export type Message = {
   model: string | null
   /** `m1.<UTC instant>.<id>`: valid as `before` and as `after`. */
   cursor: string
+  /** Stable reference at the source; null when its shape breaks the rule (no task possible). */
+  external_ref: string | null
   source: string
   measured_at: string
 }
@@ -55,6 +57,25 @@ export type SearchHit = {
   thread_cursor: string
   source: string
   measured_at: string
+}
+
+/** Where a message sits (PR 7 T9): handles and a cursor, never a body. */
+export type MessagePlace = {
+  message: string
+  conversation: string
+  /** `(at, id - 1)`: only valid as `after`. */
+  thread_cursor: string
+  external_ref: string | null
+  source: string
+  measured_at: string
+}
+
+/** The four fields of a task born from a message; nothing of the message is sent (C12). */
+export type MessageTaskDraft = {
+  title: string
+  objective: string
+  next_action: string | null
+  priority: Priority
 }
 
 export type SourceInfo = {
@@ -98,6 +119,13 @@ export const conversationsApi = {
   search: (q: string, source: string | null, signal?: AbortSignal) =>
     request<{ hits: SearchHit[] }>(`/api/conversations/search${query({ q, source })}`, { signal }),
   sources: (signal?: AbortSignal) => request<SourcesPage>('/api/conversation-sources', { signal }),
+  locate: (msg: string, signal?: AbortSignal) =>
+    request<MessagePlace>(`/api/conversations/messages/${encodeURIComponent(msg)}`, { signal }),
+  createTask: (msg: string, draft: MessageTaskDraft) =>
+    request<Task>(`/api/conversations/messages/${encodeURIComponent(msg)}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    }),
 }
 
 /** No retry when the answer cannot change by itself: refused token, agent, gone, bad cursor or query. */

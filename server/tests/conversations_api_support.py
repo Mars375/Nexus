@@ -42,11 +42,13 @@ def seed(client, *, source: str = "claude-code", session: str = "s1",
          bodies: list[str] | None = None, start: datetime = T0,
          step: timedelta = timedelta(seconds=1), at: list[datetime] | None = None,
          title: str | None = None, workspace: str | None = None, role: str = "user",
-         first: int = 0) -> str:
-    """Ingest messages for one session; returns its `nx-conv-<n>`."""
+         first: int = 0, ids: list[str] | None = None) -> str:
+    """Ingest messages for one session; returns its `nx-conv-<n>`. `ids` replaces the default
+    message ids `m<first + i>` (real shapes for the stable references of PR 7)."""
     bodies = bodies if bodies is not None else ["bonjour"]
     stamps = at or [start + i * step for i in range(len(bodies))]
-    messages = [masking.make_message(external_id=f"m{first + i}", role=role,
+    messages = [masking.make_message(external_id=ids[i] if ids else f"m{first + i}",
+                                     role=role,
                                      author="loic" if role == "user" else "claude",
                                      at=stamps[i], text=body)
                 for i, body in enumerate(bodies)]
@@ -58,6 +60,11 @@ def seed(client, *, source: str = "claude-code", session: str = "s1",
     store.write_batch(factory(client), source=source, external_id=session, session_meta=meta,
                       messages=[m for m in messages if m is not None], cursor=cursor, now=T0)
     return ref_of(client, source, session)
+
+
+def uuid_of(n: int) -> str:
+    """An invented lower-case UUID, the shape of a real Claude or Codex id."""
+    return f"{n:08x}-2a4d-4c3b-9e8f-{n:012x}"
 
 
 def ref_of(client, source: str, session: str) -> str:

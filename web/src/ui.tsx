@@ -59,12 +59,15 @@ export function Dialog({
   title,
   description,
   children,
+  wide = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
   description?: string
   children: ReactNode
+  /** Two columns' room (a source shown beside its form). */
+  wide?: boolean
 }) {
   // The portal sits outside the inert app: a dialog left open would capture clicks and typing meant for the lock screen. The callers' drafts live above this component, so they survive the close.
   const { locked } = useAuth()
@@ -75,7 +78,8 @@ export function Dialog({
         <RadixDialog.Content
           // Portail hors de l'élément `orbital` : la classe doit être portée ici (voir index.css).
           className={clsx(
-            'orbital font-orbital fixed top-1/2 left-1/2 w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2',
+            'orbital font-orbital fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
+            wide ? 'w-[min(56rem,calc(100vw-2rem))]' : 'w-[min(32rem,calc(100vw-2rem))]',
             'max-h-[calc(100vh-2rem)] overflow-y-auto rounded-sm border border-line-strong bg-surface p-5 shadow-2xl shadow-black/60',
             'data-[state=open]:animate-[dialog-in_160ms_cubic-bezier(0.2,0.8,0.2,1)]',
           )}

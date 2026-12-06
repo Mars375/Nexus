@@ -123,7 +123,7 @@ def test_upgrading_a_populated_0009_database_keeps_every_row(at_0009):
     with sqlite3.connect(at_0009.db_path) as conn:
         for table in ("conversations", "conversation_messages", "conversation_cursors"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
-    assert version(at_0009.db_path) == head(at_0009.db_url) == "0010"
+    assert version(at_0009.db_path) == head(at_0009.db_url) == "0011"
 
 
 def test_the_migrated_schema_matches_the_models_once_fts_is_filtered(at_head):

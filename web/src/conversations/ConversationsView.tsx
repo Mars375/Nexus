@@ -7,6 +7,7 @@ import { ConversationList } from './ConversationList'
 import { SearchForm, SearchResults } from './ConversationSearch'
 import { ConversationThread } from './ConversationThread'
 import { explain } from './conversationsApi'
+import { MessageLocator } from './MessageLocator'
 import { conversationsKey, pollMs, searchKey, useConversationList, useSearch, useSources, type ListFilters } from './queries'
 import { conversationHash, type ConversationsRoute } from './route'
 import { SourcesPanel } from './SourcesPanel'
@@ -72,7 +73,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
     <div className="orbital flex min-h-0 flex-1 bg-paper font-orbital">
       <section
         aria-label="Liste des conversations"
-        className={clsx('w-full min-h-0 flex-col border-line lg:flex lg:w-96 lg:shrink-0 lg:border-r', route.conversation ? 'max-lg:hidden' : 'flex')}
+        className={clsx('w-full min-h-0 flex-col border-line lg:flex lg:w-96 lg:shrink-0 lg:border-r', route.conversation || route.message ? 'max-lg:hidden' : 'flex')}
       >
         <header className="grid gap-2 px-3 pt-5 pb-3">
           <h1 className="font-orbital-display text-2xl font-semibold uppercase tracking-[0.12em]">Conversations</h1>
@@ -157,12 +158,14 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
       </section>
       <section
         aria-label="Fil de la conversation"
-        className={clsx('min-h-0 min-w-0 flex-1 flex-col', route.conversation ? 'flex' : 'max-lg:hidden lg:flex')}
+        className={clsx('min-h-0 min-w-0 flex-1 flex-col', route.conversation || route.message ? 'flex' : 'max-lg:hidden lg:flex')}
       >
         {route.conversation && (
           <a href={conversationHash(null)} className="px-5 pt-3 text-xs text-accent underline lg:hidden">← Conversations</a>
         )}
-        {hidden ? null : route.conversation ? (
+        {hidden ? null : route.message ? (
+          <MessageLocator key={route.message} msg={route.message} enabled={!hidden} retentionDays={page?.retention_days ?? 31} />
+        ) : route.conversation ? (
           <ConversationThread
             key={route.conversation}
             conversation={route.conversation}

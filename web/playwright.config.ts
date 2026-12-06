@@ -39,6 +39,8 @@ export default defineConfig({
     { name: 'auth', testMatch: /auth.spec.ts/, dependencies: ['work'] },
     // conversations.spec reads invented sessions from the disposable data dir (e2e/conversations-fixture.ts); its tables are its own.
     { name: 'conversations', testMatch: /conversations.spec.ts/, dependencies: ['work'] },
+    // conversations-task.spec creates tasks from the same invented sessions (PR 7); it only reads them.
+    { name: 'conversations-task', testMatch: /conversations-task\.spec\.ts/, dependencies: ['work'] },
   ],
   webServer: [
     {

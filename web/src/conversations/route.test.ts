@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { conversationHash, isConversationsHash, parseConversationsHash } from './route'
+import { conversationHash, isConversationsHash, messageHash, parseConversationsHash } from './route'
 
 const CURSOR = 'm1.2026-11-27T10:00:00.123456+00:00.344'
 
@@ -46,4 +46,21 @@ test('an invalid cursor or message is ignored: the thread opens at its end, the 
 test('the hash never carries a search query', () => {
   expect(conversationHash('nx-conv-1', { after: CURSOR, msg: 'nx-msg-2' })).not.toMatch(/[?&]q=/)
   expect(conversationHash(null)).toBe('#/conversations')
+})
+
+test('a message route: the « Née de » link of a task, to locate', () => {
+  expect(parseConversationsHash('#/conversations/nx-msg-12')).toEqual({
+    conversation: null, anchor: null, lost: false, message: 'nx-msg-12',
+  })
+  expect(isConversationsHash(messageHash('nx-msg-12'))).toBe(true)
+  expect(messageHash('nx-msg-12')).toBe('#/conversations/nx-msg-12')
+})
+
+test('a malformed message route is ignored', () => {
+  for (const hash of ['#/conversations/nx-msg-', '#/conversations/nx-msg-x', '#/conversations/nx-msg-1234567890123',
+    '#/conversations/nx-msg-12?depuis=x', '#/conversations/NX-MSG-1', '#/conversations/nx-msg-1/x']) {
+    const route = parseConversationsHash(hash)
+    expect(route.message).toBeUndefined()
+    expect(route.conversation).toBeNull()
+  }
 })

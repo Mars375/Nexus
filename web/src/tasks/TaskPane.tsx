@@ -11,6 +11,7 @@ import { Timeline } from '@/runs/Timeline'
 import { useMoveTask } from './queries'
 import { Comments, History } from './TaskPaneActivity'
 import { ClosedSection, FollowsLine } from './TaskPaneClosed'
+import { OriginLine } from './TaskPaneOrigin'
 import { Dependencies } from './TaskPaneDependencies'
 import { EditForm } from './TaskPaneDetails'
 import { EvidenceList, EvidenceSection } from './TaskPaneEvidence'
@@ -67,6 +68,7 @@ export function TaskPane({ task, tasks, onClose, onOpen, onFollowUp }: Props) {
 
       <div className="flex-1 overflow-y-auto">
         {task.follows && <FollowsLine follows={task.follows} tasks={tasks} onOpen={onOpen} />}
+        <OriginLine task={task} />
 
         {task.status === 'done' ? (
           <ClosedSection task={task} tasks={tasks} onOpen={onOpen} onFollowUp={onFollowUp} />

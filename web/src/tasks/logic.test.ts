@@ -36,7 +36,7 @@ function task(overrides: Partial<Task> = {}): Task {
     origin: null,
     context: [],
     depends_on: [],
-    follows: null,
+    follows: null, origin_message_ref: null, origin_message: null,
     created_by: 'loic',
     created_at: '2026-09-28T10:00:00+02:00',
     updated_at: '2026-09-28T10:00:00+02:00',
