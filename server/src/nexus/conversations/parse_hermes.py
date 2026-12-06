@@ -25,7 +25,8 @@ from nexus.conversations.state import SessionMeta
 from nexus.secrets import redact
 
 _SESSION_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}")
-_TS_MAX = 253402300800  # 10000-01-01T00:00:00Z, exclusive
+# 3000-01-01T00:00:00Z, exclusive: Windows refuses later instants, so every platform refuses them.
+_TS_MAX = 32503680000
 _ROLES = ("user", "assistant")
 LINE_CODES = frozenset({"utf8", "field", "session_id", "old", "empty"})
 BAD = frozenset({"utf8", "field", "session_id"})
@@ -71,7 +72,10 @@ def _instant(ts: object) -> datetime | None:
         return None
     if not math.isfinite(ts) or not 0 < ts < _TS_MAX:
         return None
-    return datetime.fromtimestamp(ts, UTC)
+    try:
+        return datetime.fromtimestamp(ts, UTC)
+    except (OSError, OverflowError, ValueError):  # Windows stops at year 3000
+        return None
 
 
 def _bad(reason: str, session_id: str | None = None) -> HermesRow:

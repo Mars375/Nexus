@@ -87,7 +87,7 @@ def test_a_long_message_is_masked_then_cut_without_splitting_a_secret():
 
 
 @pytest.mark.parametrize("ts", [math.nan, math.inf, -math.inf, -5.0, 0, 253402300800, "12",
-                                None, True])
+                                None, True, 32503680000, 253402300799])
 def test_a_bad_timestamp_is_a_bad_field(ts):
     r = row()
     got = parse((*r[:3], ts, *r[4:]))
