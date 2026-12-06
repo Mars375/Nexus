@@ -28,7 +28,7 @@ const TASK: Task = {
   human_owner: 'loic', lead_agent: null, collaborators: [], next_action: 'relever les tables',
   due_at: null, follow_up_at: null, block_cause: null, block_plan: null, drop_reason: null,
   expected_evidence: null, evidence: [], priority: 'normal', operation_role: null, origin: null,
-  context: [], depends_on: [], follows: null, created_by: 'loic', created_at: '2026-09-28T10:00:00+02:00',
+  context: [], depends_on: [], follows: null, origin_message_ref: null, origin_message: null, created_by: 'loic', created_at: '2026-09-28T10:00:00+02:00',
   updated_at: '2026-09-28T10:00:00+02:00', source: 'nexus.db', measured_at: '2026-09-28T10:00:00+02:00',
 }
 

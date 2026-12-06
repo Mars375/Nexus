@@ -12,7 +12,7 @@ const CONV: Conversation = {
 const msg = (n: number): Message => ({
   id: `nx-msg-${n}`, conversation: 'nx-conv-1', role: n % 2 ? 'user' : 'assistant', author: 'loic', at: AT,
   body: `corps ${n}`, truncated: false, redacted: false, model: null, cursor: `m1.${AT}.${n}`,
-  source: 'claude-code', measured_at: AT,
+  external_ref: null, source: 'claude-code', measured_at: AT,
 })
 
 const page = (ids: number[], extra: Partial<MessagePage> = {}, count = 3): MessagePage => ({

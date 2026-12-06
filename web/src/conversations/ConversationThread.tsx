@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useRef } from 'react'
 import { age, formatDateTime } from '@/format'
 import { useNow } from '@/useNow'
 import { Button } from '@/ui'
+import { CreateTaskFromMessage } from './CreateTaskFromMessage'
+import { useMessageDrafts } from './messageDrafts'
 import { MessageItem } from './MessageItem'
 import { conversationHash, type Anchor } from './route'
 import { useThread } from './useThread'
@@ -36,6 +38,8 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
   const { state, markSeen } = thread
   const busy = state.busy
   const now = useNow(30_000)
+  // Drafts and the open dialog go with the lock and with the thread (PR 7 T14).
+  const drafts = useMessageDrafts(enabled && state.status !== 'gone')
 
   // Scroll follows real changes only, never animated: opening, older page, live messages at the end.
   // A page asked by « Messages suivants » never moves the reader: it is read from where they are.
@@ -156,7 +160,12 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
         <ol aria-label="Messages" className="grid gap-2">
           {state.messages.map((m) => (
             <li key={m.id} className="min-w-0">
-              <MessageItem message={m} highlighted={m.id === state.highlight} ref={m.id === state.highlight ? found : undefined} />
+              <MessageItem
+                message={m}
+                highlighted={m.id === state.highlight}
+                ref={m.id === state.highlight ? found : undefined}
+                onCreateTask={drafts.open}
+              />
             </li>
           ))}
         </ol>
@@ -173,6 +182,12 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
           </Button>
         )}
       </div>
+      <CreateTaskFromMessage
+        message={drafts.target}
+        draft={drafts.target ? drafts.drafts[drafts.target.id] : undefined}
+        onDraft={drafts.setDraft}
+        onClose={() => drafts.open(null)}
+      />
     </div>
   )
 }

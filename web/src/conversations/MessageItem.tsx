@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import type { Ref } from 'react'
 import { formatDateTime } from '@/format'
+import { Button } from '@/ui'
 import type { Message } from './conversationsApi'
 import { Highlighted } from './Highlighted'
 import { authorLabel, roleLabel } from './vocabulary'
@@ -9,11 +10,20 @@ const Badge = ({ children }: { children: string }) => (
   <span className="rounded-sm border border-line px-1.5 py-px text-2xs text-muted">{children}</span>
 )
 
-type Props = { message: Message; highlighted: boolean; ref?: Ref<HTMLElement> }
+const NO_REF = 'Message sans référence stable : aucune tâche possible'
+
+type Props = {
+  message: Message
+  highlighted: boolean
+  ref?: Ref<HTMLElement>
+  /** Opens the creation of a task from this message (PR 7); without it, no button. */
+  onCreateTask?: (message: Message) => void
+}
 
 /** One message: plain text (no Markdown, no autolink: O11), `[REDACTED]` as badges. */
-export function MessageItem({ message, highlighted, ref }: Props) {
+export function MessageItem({ message, highlighted, ref, onCreateTask }: Props) {
   const readable = !Number.isNaN(Date.parse(message.at))
+  const stable = message.external_ref !== null
   return (
     <article
       ref={ref}
@@ -37,6 +47,21 @@ export function MessageItem({ message, highlighted, ref }: Props) {
         )}
         {message.truncated && <Badge>message coupé (16 000 caractères gardés)</Badge>}
         {message.redacted && <Badge>secrets masqués</Badge>}
+        {onCreateTask && (
+          <span className="ml-auto flex items-baseline gap-2">
+            {!stable && <span>{NO_REF}</span>}
+            <Button
+              variant="ghost"
+              className="px-1.5 py-0.5 text-2xs"
+              disabled={!stable}
+              title={stable ? undefined : NO_REF}
+              aria-label={`Créer une tâche depuis ce message (${authorLabel(message.author)}${readable ? `, ${formatDateTime(message.at)}` : ''})`}
+              onClick={() => onCreateTask(message)}
+            >
+              Créer une tâche
+            </Button>
+          </span>
+        )}
       </header>
       <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere">
         <Highlighted text={message.body} marks={false} />

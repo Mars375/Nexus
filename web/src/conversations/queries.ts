@@ -1,5 +1,14 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { conversationsApi, retryConversation, retryDelay, type Conversation, type SourcesPage } from './conversationsApi'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { useRefresh } from '@/tasks/queries'
+import {
+  conversationsApi,
+  retryConversation,
+  retryDelay,
+  type Conversation,
+  type MessageTaskDraft,
+  type SourcesPage,
+} from './conversationsApi'
 
 /** Every conversation query lives under this key: a lock or a forgotten token removes them all (O6). */
 export const conversationsKey = ['conversations'] as const
@@ -72,5 +81,36 @@ export function useSearch(submitted: Submitted | null, enabled: boolean) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     ...common,
+  })
+}
+
+/** Where a message sits (the « Née de » link, PR 7 T16); under `conversationsKey`, so a lock removes it. */
+export function useMessagePlace(msg: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...conversationsKey, 'place', msg],
+    queryFn: ({ signal }) => conversationsApi.locate(msg, signal),
+    enabled,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    ...common,
+  })
+}
+
+/**
+ * A task born from a message (PR 7 T7): never retried, by TanStack or by itself — the server is
+ * not idempotent, and a lost answer may hide a created task. The caller keeps the draft.
+ */
+export function useCreateTaskFromMessage() {
+  const refresh = useRefresh()
+  return useMutation({
+    mutationFn: ({ msg, draft }: { msg: string; draft: MessageTaskDraft }) => conversationsApi.createTask(msg, draft),
+    onSuccess: (task) => {
+      toast.success(`Tâche créée : ${task.title}`, {
+        action: { label: 'Ouvrir', onClick: () => { window.location.hash = `#/travail/${task.id}` } },
+      })
+    },
+    onSettled: refresh,
+    retry: false,
+    networkMode: 'always',
   })
 }

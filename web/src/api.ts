@@ -46,6 +46,10 @@ export type Task = {
   depends_on: string[]
   /** The closed task this one follows up (`nx-task-N`), or null (ADR-022). Never a dependency. */
   follows: string | null
+  /** Stable reference of the message this task was born from (ADR-025 D12), set once; else null. */
+  origin_message_ref: string | null
+  /** `nx-msg-N` while that message is indexed; null once it left the index (or never set). */
+  origin_message: string | null
   created_by: Actor
   created_at: string
   updated_at: string

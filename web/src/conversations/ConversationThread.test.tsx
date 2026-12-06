@@ -324,3 +324,44 @@ test('a 404 while an older page is on its way: that request is dropped, no body 
   expect(screen.getByRole('heading', { name: 'Conversation partie' })).toBeInTheDocument()
   expect(bodies()).toHaveLength(0)
 })
+
+const openTaskDialog = async (n: number) => {
+  const article = (await screen.findAllByRole('article'))[n - 1]
+  fireEvent.click(within(article).getByRole('button', { name: /Créer une tâche depuis ce message/ }))
+  return screen.findByRole('dialog', { name: 'Tâche depuis un message' })
+}
+
+test('each message has its « Créer une tâche » button', async () => {
+  serve(() => json(200, messagePage([1, 2])))
+  mount(thread())
+  const articles = await screen.findAllByRole('article')
+  for (const article of articles) {
+    expect(within(article).getByRole('button', { name: /Créer une tâche depuis ce message/ })).toBeEnabled()
+  }
+})
+
+test('locked while the task dialog is open: dialog, body and draft leave', async () => {
+  serve(() => json(200, messagePage([1, 2])))
+  const { rerenderWith } = mount(thread())
+  let dialog = await openTaskDialog(1)
+  fireEvent.change(within(dialog).getByLabelText('Titre'), { target: { value: 'Brouillon' } })
+  rerenderWith(thread(null, { enabled: false }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('corps 1')).toBeNull()
+  rerenderWith(thread())
+  dialog = await openTaskDialog(1)
+  expect(within(dialog).getByLabelText('Titre')).toHaveValue('')
+})
+
+test('the thread gone while the task dialog is open: dialog and body leave', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  serve((_, params) => params.get('after')
+    ? refusal(404, 'not_found', 'conversation introuvable')
+    : json(200, messagePage([1, 2])))
+  mount(thread())
+  await openTaskDialog(1)
+  await act(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(await screen.findByRole('heading', { name: 'Conversation partie' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByText('corps 1')).toBeNull()
+})

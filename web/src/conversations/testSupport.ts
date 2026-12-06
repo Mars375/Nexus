@@ -17,7 +17,9 @@ export const conversation = (n: number, over: Partial<Conversation> = {}): Conve
 export const message = (n: number, over: Partial<Message> = {}): Message => ({
   id: `nx-msg-${n}`, conversation: 'nx-conv-1', role: n % 2 ? 'user' : 'assistant', author: n % 2 ? 'loic' : 'claude',
   at: AT, body: `corps ${n}`, truncated: false, redacted: false, model: n % 2 ? null : 'claude-opus-5-5',
-  cursor: `m1.2026-11-27T10:00:00+00:00.${n}`, source: 'claude-code', measured_at: AT, ...over,
+  cursor: `m1.2026-11-27T10:00:00+00:00.${n}`, source: 'claude-code', measured_at: AT,
+  external_ref: `claude-session:00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+  ...over,
 })
 
 export const messagePage = (ids: number[], over: Partial<MessagePage> = {}, count?: number): MessagePage => ({
@@ -47,14 +49,15 @@ export const json = (status: number, body: unknown) =>
 
 export const refusal = (status: number, code: string, text: string) => json(status, { detail: { code, message: text } })
 
-export type Call = { path: string; params: URLSearchParams }
+export type Call = { path: string; params: URLSearchParams; method: string; body: unknown }
 
 /** `fetch` routed by `handle`; every call is recorded (path and query). */
 export function serve(handle: (path: string, params: URLSearchParams) => Response | Promise<Response>) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://nexus.test')
-    calls.push({ path: url.pathname, params: url.searchParams })
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ path: url.pathname, params: url.searchParams, method: init?.method ?? 'GET', body })
     if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError')
     return handle(url.pathname, url.searchParams)
   }))
