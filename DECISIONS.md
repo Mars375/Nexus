@@ -543,6 +543,14 @@ Loïc qui a choisi ; il peut l'infirmer. Ce choix amende celui de Loïc du 2026-
   - **P11, base remplacée** : une autre identité de `state.db` (`file_id`) fait supprimer les lignes Hermes de l'index puis relire la fenêtre (`db_replaced`) ; des ids plus petits que le curseur (messages récents effacés par Hermes) ne remettent rien à zéro (`ids_behind`).
   - `schema_version` n'est pas lu (P4) : le contrôle porte sur les colonnes lues et sur le type de `messages.id` (`incompatible`, `schema_columns`). Une passe `incompatible`, `unavailable` ou `interrupted` ne constate aucune absence ; la rétention par l'âge continue (P9).
 
+- **Note du 2026-12-06 (PR 7 du lot, #204), addendum sous D12**, choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024), sans réécrire la décision (détail : T1 à T16 au §2 du plan de la PR 7 et au §16 du cadrage) :
+  - **T1, références** : une règle par source, en motif complet (Claude UUID/UUID, Codex UUID/ordinal à partir de 0, Hermes id/`messages.id` à partir de 1), dans `conversations/refs.py` ; une référence que le masquage changerait est refusée (409 `message_ref_invalid`, `external_ref` nul). Pas de CHECK en base.
+  - **T4, corps** : `title`, `objective`, `next_action`, `priority` seulement ; la tâche naît en `backlog`, sans agent.
+  - **T7, pas d'idempotence côté serveur** : deux envois, deux tâches ; l'interface n'envoie qu'une requête par soumission et ne relance jamais.
+  - **T9, place d'un message** : `GET /api/conversations/messages/{nx-msg-n}`, réservée aux humains et sans corps, pour le lien « Née de » ; `TaskOut` ne porte pas la poignée de la conversation.
+  - **T11, aucune reliaison** : après une purge, `origin_message_id` reste nul, même si le message est relu.
+  - **T15, sauvegardes** : `origin_message_id` mis à nul explicitement dans la copie, avant les `DELETE`.
+
 ## ADR-026 — Clôture de la Phase 2 : Mnēma, Aether et Orca reportés (2026-11-26)
 
 - **Date :** 2026-11-26. Choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024).

@@ -429,3 +429,13 @@ Chaque tâche finit par ses tests verts et un commit ; le hook n'exécute que le
 - **§9, « Le panneau de la tâche affiche « Née de » »** : le panneau n'affiche aujourd'hui ni `origin` ni provenance ; c'est une section neuve.
 - **§11, nom de branche** : `feat/204-conversations-task-from-message`, pas `feat/<n>-tache-depuis-message`.
 - **Tests existants** : `test_conversations_migration.py` fige la tête à `"0010"` ; les sessions semées par `conversations_api_support.seed` (`s1`, `m0`) n'ont pas une forme réelle et donnent `external_ref: null`.
+
+## 12. Écarts d'exécution
+
+- **`human_owner`** : `create_task` exige la colonne (`NOT NULL`) et le plan ne la nommait pas ; `to_task` la pose à l'acteur (l'humain qui crée, comme le défaut de `TaskCreate`).
+- **Longueur Codex** : la plus longue référence Codex fait 70 caractères, pas 88 (§2, T1) ; le test le fixe.
+- **Historique** : la ligne `created` porte `origin_message_ref` sous la forme `[null, <référence>]`, comme tout champ de l'historique.
+- **Commits** : les tâches 2 à 5 partagent un commit (`conversations/api.py` porte les trois) ; 6 et 7 aussi.
+- **Cas 31** : l'ordre `UPDATE` avant `DELETE` est vérifié par la connexion enregistreuse déjà utilisée par le fichier (`Recording`), pas par `set_trace_callback`.
+- **Interface** : libellé « Prochaine action (facultatif) » au lieu d'un texte d'aide (le libellé seul nomme le champ) ; brouillons dans `messageDrafts.ts` (règle Fast Refresh d'oxlint) ; `Dialog` gagne une option `wide` pour les deux colonnes ; cas 33 à 38 testés à travers `ConversationThread` monté, puisque les brouillons y vivent.
+- **Cas 40** : `MessageLocator` est testé sur le vrai `location.replace` de jsdom (hash final, `history.length` inchangé), sans le remplacer.

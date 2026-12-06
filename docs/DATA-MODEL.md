@@ -67,6 +67,8 @@ L'unité de travail durable. Vit dans **`nexus.db`** (ADR-012).
 | `priority` | — | `low`, `normal`, `high`, `critical` |
 | `operation_role` | — | `main` ou `auxiliary` (politique une op principale) |
 | `origin` | — | d'où vient la tâche (message, mail, décision…) |
+| `origin_message_ref` | — | tâche née d'un message indexé (ADR-025 D12, migration `0011`) : la référence **stable** du message à sa source (`claude-session:<session>/<uuid>`, `codex-session:<session>/<ordinal>`, `hermes-session:<session>/<id>`, §2.8), posée une fois par `POST /api/conversations/messages/{nx-msg-n}/tasks`, jamais modifiable (absente de `TaskCreate`, `TaskUpdate` et `UPDATABLE`) ; `origin` reçoit la même valeur à la création, mais reste modifiable |
+| `origin_message` | — | `nx-msg-<n>` tant que le message est dans l'index (colonne `origin_message_id`, clé étrangère `ON DELETE SET NULL`), sinon nul ; jamais relié de nouveau après une purge, même si le message est relu ; les copies de sauvegarde le mettent à nul |
 | `follows` | — | « suite de nx-task-N » (colonne `follows_id`, ADR-022) : la tâche qui corrige une tâche `done`, jamais une autre ; facultatif, posé à la création ou par `PATCH` tant que la tâche n'est pas close ; ce n'est pas une dépendance (aucun blocage) |
 
 ### 2.5 Run — native (miroir d'un travail externe)
@@ -152,6 +154,8 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 | `truncated` | le texte masqué a été coupé à 16 000 caractères |
 | `redacted` | le scanner a masqué au moins une valeur |
 | `model` | Claude `message.model`, sinon nul |
+
+L'API renvoie aussi, pour chaque message, `external_ref`, sa référence stable à la source (PR 7), au motif complet de sa source : `claude-session:<uuid>/<uuid>` (UUID minuscules), `codex-session:<uuid>/<ordinal>` (`0` ou un entier sans zéro de tête, 19 chiffres au plus), `hermes-session:<id>/<messages.id>` (id de session `[a-z0-9][a-z0-9_-]{0,127}`, `messages.id` à partir de 1). Une forme hors motif, ou que le masquage changerait, donne `null` : aucune tâche ne peut naître de ce message.
 
 L'avancement de la lecture de chaque fichier source vit dans `conversation_cursors`, jamais exposée par l'API. Pour Hermes, une seule ligne (`path_key = state.db`) : `last_row_id` et `window_from_id` bornent l'intervalle de `messages.id` couvert, `file_id` est l'identité de `state.db`, et `head_sha256` garde l'empreinte de la liste des sources lues (`NEXUS_CONV_HERMES_SOURCES`) : une autre empreinte fait relire la fenêtre.
 
