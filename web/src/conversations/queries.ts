@@ -90,9 +90,10 @@ export function useMessagePlace(msg: string, enabled: boolean) {
     queryKey: [...conversationsKey, 'place', msg],
     queryFn: ({ signal }) => conversationsApi.locate(msg, signal),
     enabled,
-    staleTime: Infinity,
     refetchOnWindowFocus: false,
     ...common,
+    // Read once per visit: a place kept in the cache would outlive the message's purge.
+    gcTime: 0,
   })
 }
 
