@@ -442,3 +442,4 @@ Chaque tâche finit par ses tests verts et un commit ; le hook n'exécute que le
 - **Place d'un message** : `useMessagePlace` n'a pas `staleTime: Infinity` et prend `gcTime: 0` : l'e2e a montré qu'une place gardée en cache survivait à la purge du message (le lien menait encore au fil).
 - **Playwright** : `web/playwright.config.ts` gagne le projet `conversations-task` (dépend de `work`), absent du tableau du §3.
 - **README** : aucune liste de routes ni de migrations n'y figure ; rien à changer.
+- **Relecture CodeRabbit (head a142ce0)** : l'envoi, son verrou par message, ses erreurs et l'effacement du brouillon vivent dans `useMessageDrafts` (tenu par le fil), plus dans le dialogue, qui se démonte quand le fil se rouvre ; les rappels sont ceux du hook de mutation, que TanStack appelle même après ce démontage. Une réponse 5xx ajoute « la tâche a peut-être été créée » au message du serveur.

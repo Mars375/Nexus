@@ -97,20 +97,33 @@ export function useMessagePlace(msg: string, enabled: boolean) {
   })
 }
 
+/** What the owner of the drafts hears of a send; called even when no dialog is shown any more. */
+export type SendCallbacks = {
+  onCreated: (msg: string) => void
+  onFailed: (msg: string, error: unknown) => void
+  onSettled: (msg: string) => void
+}
+
 /**
  * A task born from a message (PR 7 T7): never retried, by TanStack or by itself — the server is
- * not idempotent, and a lost answer may hide a created task. The caller keeps the draft.
+ * not idempotent, and a lost answer may hide a created task. The callbacks are the hook's own
+ * (not `mutate`'s, which TanStack drops once the caller unmounts): they always run.
  */
-export function useCreateTaskFromMessage() {
+export function useCreateTaskFromMessage(callbacks: SendCallbacks) {
   const refresh = useRefresh()
   return useMutation({
     mutationFn: ({ msg, draft }: { msg: string; draft: MessageTaskDraft }) => conversationsApi.createTask(msg, draft),
-    onSuccess: (task) => {
+    onSuccess: (task, { msg }) => {
       toast.success(`Tâche créée : ${task.title}`, {
         action: { label: 'Ouvrir', onClick: () => { window.location.hash = `#/travail/${task.id}` } },
       })
+      callbacks.onCreated(msg)
     },
-    onSettled: refresh,
+    onError: (error, { msg }) => callbacks.onFailed(msg, error),
+    onSettled: (_task, _error, { msg }) => {
+      callbacks.onSettled(msg)
+      return refresh()
+    },
     retry: false,
     networkMode: 'always',
   })

@@ -187,6 +187,9 @@ export function ConversationThread({ conversation, anchor, positionLost, enabled
         draft={drafts.target ? drafts.drafts[drafts.target.id] : undefined}
         onDraft={drafts.setDraft}
         onClose={() => drafts.open(null)}
+        pending={drafts.target ? drafts.pending.has(drafts.target.id) : false}
+        error={drafts.target ? (drafts.errors[drafts.target.id] ?? null) : null}
+        onSend={drafts.send}
       />
     </div>
   )

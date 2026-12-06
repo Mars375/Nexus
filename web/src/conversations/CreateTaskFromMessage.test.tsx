@@ -1,16 +1,19 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { clearToken, markUnlocked } from '@/auth'
 import { ConversationThread } from './ConversationThread'
+import type { Anchor } from './route'
 import { deferred, json, message, messagePage, mount, refusal, serve, type Call } from './testSupport'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 
 const TASK = { id: 'nx-task-12', title: 'Relancer' }
-const thread = () => (
-  <ConversationThread conversation="nx-conv-1" anchor={null} positionLost={false} enabled pollMs={60_000} retentionDays={31} />
+const thread = (anchor: Anchor | null = null) => (
+  <ConversationThread conversation="nx-conv-1" anchor={anchor} positionLost={false} enabled pollMs={60_000} retentionDays={31} />
 )
+/** Another anchor on the same thread: it reopens (`idle`), the dialog component unmounts. */
+const MOVED: Anchor = { after: 'm1.2026-11-27T10:00:00+00:00.0', msg: 'nx-msg-1' }
 const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
 
 /** Serves the thread (messages 1 and 2) and answers each POST with `answer`. */
@@ -109,6 +112,10 @@ test.each([
     'ce message n\'a pas de référence stable : tâche non créée'],
   [() => Promise.reject(new TypeError('Failed to fetch')),
     'La tâche a peut-être été créée : vérifie le tableau avant de renvoyer.'],
+  [() => refusal(500, 'index_error', 'index des conversations illisible'),
+    'index des conversations illisible. La tâche a peut-être été créée : vérifie le tableau avant de renvoyer.'],
+  [() => refusal(503, 'index_busy', 'index des conversations occupé : réessaie dans un instant'),
+    'index des conversations occupé : réessaie dans un instant. La tâche a peut-être été créée : vérifie le tableau avant de renvoyer.'],
 ])('a refusal or a lost answer keeps the draft and says why', async (answer, text) => {
   const calls = serveThread(answer)
   mount(thread())
@@ -145,4 +152,44 @@ test('a message without a stable reference: the button is disabled with the reas
   expect(button).toBeDisabled()
   expect(button).toHaveAttribute('title', 'Message sans référence stable : aucune tâche possible')
   expect(article).toHaveTextContent('Message sans référence stable : aucune tâche possible')
+})
+
+test('a send still on its way blocks the same draft, even after the dialog was unmounted', async () => {
+  const answer = deferred<Response>()
+  const calls = serveThread(() => answer.promise)
+  const { rerenderWith } = mount(thread())
+  let dialog = await open()
+  fill(dialog)
+  fireEvent.click(submit(dialog))
+  await waitFor(() => expect(posts(calls)).toHaveLength(1))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  rerenderWith(thread(MOVED))
+  dialog = await open()
+  expect(field(dialog, 'Titre').value).toBe('Relancer')
+  expect(submit(dialog)).toBeDisabled()
+  expect(within(dialog).getByRole('status')).toHaveTextContent('Envoi en cours…')
+  fireEvent.submit(submit(dialog).closest('form')!)
+  await act(async () => {})
+  expect(posts(calls)).toHaveLength(1)
+  answer.resolve(json(201, TASK))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(posts(calls)).toHaveLength(1)
+})
+
+test('a success landing while the dialog is unmounted still clears that draft', async () => {
+  const answer = deferred<Response>()
+  serveThread(() => answer.promise)
+  const { rerenderWith } = mount(thread())
+  let dialog = await open()
+  fill(dialog)
+  fireEvent.click(submit(dialog))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+  rerenderWith(thread(MOVED))
+  answer.resolve(json(201, TASK))
+  await waitFor(() => expect(toast.success).toHaveBeenCalled())
+  await screen.findAllByRole('article')
+  dialog = await open()
+  expect(field(dialog, 'Titre').value).toBe('')
+  expect(submit(dialog)).toBeDisabled()
 })

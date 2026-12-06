@@ -1,73 +1,41 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ApiError, type Priority } from '@/api'
+import type { FormEvent } from 'react'
+import type { Priority } from '@/api'
 import { formatDateTime } from '@/format'
 import { Button, Dialog, Field, inputClass } from '@/ui'
 import { PRIORITY_LABEL } from '@/tasks/vocabulary'
-import type { Message } from './conversationsApi'
+import type { Message, MessageTaskDraft } from './conversationsApi'
 import { Highlighted } from './Highlighted'
 import { EMPTY_FORM, type MessageTaskForm } from './messageDrafts'
-import { useCreateTaskFromMessage } from './queries'
 import { authorLabel } from './vocabulary'
-
-const GONE = "Ce message n'est plus dans l'index (purgé, ou source désactivée) : la tâche n'a pas été créée."
-const LOST = 'La tâche a peut-être été créée : vérifie le tableau avant de renvoyer.'
-
-function failure(error: unknown): string {
-  if (!(error instanceof ApiError)) return LOST
-  if (error.status === 404) return GONE
-  return error.message
-}
 
 type Props = {
   message: Message | null
   draft: MessageTaskForm | undefined
   onDraft: (msg: string, form: MessageTaskForm | null) => void
   onClose: () => void
+  /** A send of this message is on its way (held by the thread, not by this dialog). */
+  pending: boolean
+  error: string | null
+  /** Sends the draft; refused by the owner while a send of this message is on its way. */
+  onSend: (msg: string, draft: MessageTaskDraft) => void
 }
 
 /** Create a task from one message (C12): nothing of the message is copied into the form. */
-export function CreateTaskFromMessage({ message, draft, onDraft, onClose }: Props) {
-  const create = useCreateTaskFromMessage()
-  const sending = useRef(false)
-  const [error, setError] = useState<{ msg: string; text: string } | null>(null)
-  // What the dialog shows now: an answer only closes the dialog still open on its message.
-  const shown = useRef(message?.id ?? null)
-  useEffect(() => {
-    shown.current = message?.id ?? null
-  })
+export function CreateTaskFromMessage({ message, draft, onDraft, onClose, pending, error, onSend }: Props) {
   const form = draft ?? EMPTY_FORM
   const msg = message?.id ?? ''
   const set = <K extends keyof MessageTaskForm>(key: K, value: MessageTaskForm[K]) => onDraft(msg, { ...form, [key]: value })
   const ready = form.title.trim() !== '' && form.objective.trim() !== ''
-  const pending = create.isPending
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!ready || sending.current) return // one request per submission (T7)
-    sending.current = true
-    setError(null)
-    const sent = msg
-    create.mutate(
-      {
-        msg: sent,
-        draft: {
-          title: form.title.trim(),
-          objective: form.objective.trim(),
-          next_action: form.next_action.trim() || null,
-          priority: form.priority,
-        },
-      },
-      {
-        onSuccess: () => {
-          onDraft(sent, null)
-          if (shown.current === sent) onClose()
-        },
-        onError: (e) => setError({ msg: sent, text: failure(e) }),
-        onSettled: () => {
-          sending.current = false
-        },
-      },
-    )
+    if (!ready || pending) return
+    onSend(msg, {
+      title: form.title.trim(),
+      objective: form.objective.trim(),
+      next_action: form.next_action.trim() || null,
+      priority: form.priority,
+    })
   }
 
   return (
@@ -104,7 +72,7 @@ export function CreateTaskFromMessage({ message, draft, onDraft, onClose }: Prop
                 ))}
               </select>
             </Field>
-            {error && error.msg === msg && !pending && <p role="alert" className="text-xs text-danger">{error.text}</p>}
+            {error && !pending && <p role="alert" className="text-xs text-danger">{error}</p>}
             <div className="mt-1 flex items-center justify-end gap-2">
               <span role="status" className="mr-auto text-xs text-muted">{pending ? 'Envoi en cours…' : ''}</span>
               <Button variant="ghost" onClick={onClose}>Annuler</Button>
