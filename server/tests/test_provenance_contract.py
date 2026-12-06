@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 
 import pytest
-from conversations_api_support import enabled_settings
+from conversations_api_support import enabled_settings, message_ids
 from conversations_api_support import seed as seed_conversation
 from runs_support import dispatch, register
 
@@ -100,8 +100,9 @@ def seed(client) -> dict[str, str]:
     assert res.status_code == 201, f"POST /api/tasks/{{task}}/runs → {res.status_code} {res.text}"
     run = res.json()["id"]
     conversation = seed_conversation(client, bodies=["Pont levis", "pont suspendu"])
+    message = message_ids(client, conversation)[0]
     return {"task_ref": task, "event_ref": event, "approval_ref": approval,
-            "run_ref": run, "conv_ref": conversation}
+            "run_ref": run, "conv_ref": conversation, "msg_ref": f"nx-msg-{message}"}
 
 
 def api_get_routes(app) -> list[str]:

@@ -184,6 +184,10 @@ class TaskOut(BaseModel):
     priority: Priority
     operation_role: Role | None
     origin: str | None
+    # Provenance (ADR-025 D12): set once at the creation from a message, never written here.
+    origin_message_ref: str | None
+    # `nx-msg-<n>` while the message is indexed, else null; no conversation handle (C10).
+    origin_message: str | None
     context: list[str]
     depends_on: list[str]
     follows: str | None
@@ -221,6 +225,8 @@ def to_out(session: Session, task: Task) -> TaskOut:
         **{f: getattr(task, f) for f in TaskOut.model_fields if hasattr(Task, f) and f != "id"},
         depends_on=[f"nx-task-{i}" for i in service.dependencies_of(session, task)],
         follows=None if task.follows_id is None else f"nx-task-{task.follows_id}",
+        origin_message=None if task.origin_message_id is None
+        else f"nx-msg-{task.origin_message_id}",
         measured_at=now(),
     )
 

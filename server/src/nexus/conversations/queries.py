@@ -26,6 +26,7 @@ from nexus.conversations.models import Conversation, ConversationMessage
 CURSOR_MAX = 80
 _CURSOR = re.compile(r"(?P<kind>c1|m1)\.(?P<at>[0-9TZ:+.\-]{20,40})\.(?P<id>[0-9]{1,12})")
 _REF = re.compile(r"nx-conv-(?P<id>[0-9]{1,12})")
+_MSG_REF = re.compile(r"nx-msg-(?P<id>[0-9]{1,12})", re.ASCII)
 
 
 class InvalidCursor(ValueError):
@@ -62,6 +63,25 @@ def parse_ref(raw: str) -> int | None:
     """The row id of `nx-conv-<n>` (ASCII digits, the prefix required), else None."""
     match = _REF.fullmatch(raw)
     return int(match["id"]) if match else None
+
+
+def parse_message_ref(raw: str) -> int | None:
+    """The row id of `nx-msg-<n>` (ASCII digits, the prefix required), else None."""
+    match = _MSG_REF.fullmatch(raw)
+    return int(match["id"]) if match else None
+
+
+def locate_message(session: Session, message_id: int, visible: Collection[str]
+                   ) -> tuple[ConversationMessage, Conversation] | None:
+    """A message and its conversation, when its source is visible (O3); else None."""
+    if not visible:
+        return None
+    row = session.execute(
+        select(ConversationMessage, Conversation)
+        .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+        .where(ConversationMessage.id == message_id, _visible(Conversation.source, visible))
+    ).first()
+    return None if row is None else (row[0], row[1])
 
 
 def _visible(column, visible: Collection[str]):
