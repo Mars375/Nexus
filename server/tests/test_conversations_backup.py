@@ -253,3 +253,51 @@ def test_remove_partials_is_a_no_op_without_a_backup_dir(tmp_path):
     backup.remove_partials(absent)
 
     assert not absent.exists()
+
+
+REF = "claude-session:0b6c7f1e-2a4d-4c3b-9e8f-1a2b3c4d5e6f/1c6c7f1e-2a4d-4c3b-9e8f-1a2b3c4d5e6f"
+
+
+def linked_task(path, message_id=1) -> None:
+    """A task born from message `message_id` (PR 7), written in SQL."""
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO tasks (title, objective, status, human_owner, collaborators, evidence, "
+            "priority, origin, origin_message_ref, origin_message_id, context, created_by, "
+            "created_at, updated_at, version) VALUES ('Pont', 'Lire', 'backlog', 'loic', '[]', "
+            f"'[]', 'normal', ?, ?, ?, '[]', 'loic', '{TS}', '{TS}', 1)",
+            (REF, REF, message_id))
+
+
+def test_a_backup_unlinks_a_task_born_from_a_message_before_any_delete(at_head, monkeypatch):
+    settings, _markers = at_head
+    linked_task(settings.db_path)
+    Recording.log = []
+    monkeypatch.setattr(backup, "_open_copy", lambda p: sqlite3.connect(p, factory=Recording))
+
+    target = backup.backup(settings.db_path, settings.backup_dir, keep=3)
+
+    with sqlite3.connect(target) as conn:
+        assert conn.execute(
+            "SELECT origin_message_id, origin_message_ref, origin FROM tasks"
+        ).fetchall() == [(None, REF, REF)]
+    with sqlite3.connect(settings.db_path) as conn:  # the source keeps its link
+        assert conn.execute("SELECT origin_message_id FROM tasks").fetchall() == [(1,)]
+    log = Recording.log
+    unlink = next(i for i, s in enumerate(log) if s.startswith("UPDATE tasks"))
+    assert unlink < next(i for i, s in enumerate(log) if s.startswith("DELETE"))
+
+
+def test_a_backup_of_a_0010_database_skips_the_unlink(settings, monkeypatch):
+    settings.data_dir.mkdir(parents=True)
+    command.upgrade(migrate.alembic_config(settings.db_url), "0010")
+    fill(settings.db_path)
+    Recording.log = []
+    monkeypatch.setattr(backup, "_open_copy", lambda p: sqlite3.connect(p, factory=Recording))
+
+    target = backup.backup(settings.db_path, settings.backup_dir, keep=3)
+
+    assert not [s for s in Recording.log if s.startswith("UPDATE")]
+    assert rows(target, "conversation_messages") == 0
+    assert leftovers(settings.backup_dir) == []
