@@ -173,7 +173,7 @@ Invariants contrôlés par `states.py` : `submitting → failed` n'est admis que
 
 Gestes de Loïc : **Réessayer** n'existe que pour `failed` (rien n'est parti) et renvoie **le même** message sous le même `submission_id` ; un `unknown` ne se réessaie **jamais** (on ne sait pas s'il a tourné) : on le **relit** (§4.6), on l'arrête, on clôt le tour perdu ou on l'abandonne, puis on écrit un nouveau message.
 
-Écartés : une file qui envoie quand la passerelle revient (envoi différé, surprise, dépense hors du geste) ; des retentatives après envoi sans déduplication prouvée (deux tours payés, deux réponses).
+Écartés : une file qui envoie quand la passerelle revient (envoi différé, surprise, dépense hors du geste) ; des retentatives automatiques après envoi sans déduplication prouvée (deux tours payés, deux réponses) ; le geste Réessayer de Loïc reste permis après un refus de la liste fermée du point 8, qui prouve l'absence d'admission.
 
 ### 4.6 Lecture de la réponse (L10)
 
@@ -432,7 +432,7 @@ Chacun est **choisi par l'agent sous la délégation totale de Loïc du 2026-11-
 - **L8** : liste blanche de neuf méthodes ; `client.capabilities` jamais envoyé ; `-32601` à toute question du serveur (§4.4). Raison : le ticket a une pleine autorisation interactive ; Nexus n'en utilise qu'une tranche.
 - **L9** : approbations de Hermes non relayées dans ce lot (§2, §5.1). Raison : répondre à une approbation de commande depuis Nexus est un nouveau pouvoir ; il passera par ADR-019.
 - **L10** : pas de flux mot à mot ; relecture par `prompt.receipt` et `session.transcript` ; interface qui relit toutes les 2 s pendant l'attente (§4.6, §9). Raison : le WebSocket de Nexus ne porte que des références.
-- **L11** : machine d'état, un message en cours par discussion (en base), aucune retentative après envoi sauf la demande unique sous le même `submission_id` si sa déduplication est relevée, retentatives avant envoi bornées à 60 s, 30 envois par heure, au plus 4 tours attachés ; `answered` seulement sur un reçu `terminal`, attribution d'une ligne par un id ou par un texte sans ambiguïté, pas de reprise sans `admission_id` retrouvé par une lecture (§4.5, §4.6, §4.8). Raison : un tour coûte un appel de modèle, et un envoi tardif surprendrait.
+- **L11** : machine d'état, un message en cours par discussion (en base), aucune retentative automatique après envoi sauf la demande unique sous le même `submission_id` si sa déduplication est relevée (le geste Réessayer de Loïc reste permis après un refus de la liste fermée du §4.5 point 8, absence d'admission prouvée), retentatives avant envoi bornées à 60 s, 30 envois par heure, au plus 4 tours attachés ; `answered` seulement sur un reçu `terminal`, attribution d'une ligne par un id ou par un texte sans ambiguïté, pas de reprise sans `admission_id` retrouvé par une lecture (§4.5, §4.6, §4.8). Raison : un tour coûte un appel de modèle, et un envoi tardif surprendrait.
 - **L12** : Arrêter, Clore le tour perdu et Abandonner sont des gestes de Loïc ; un message `unknown` tient la discussion jusqu'à l'un d'eux ou une relecture qui conclut (§4.5, §4.7). Raison : rien ne se décide seul chez Hermes, et un tour peut encore tourner.
 - **L13** : toutes les routes du chat réservées aux humains (§5.2). Raison : messages privés de Loïc, et pas d'agent qui écrive par Nexus.
 - **L14** : la lecture de la passerelle côté Telegram passe par le lecteur du lot 1 élargi à `telegram` `dm`, sur réglage, après relevé ; `tui` jamais admis (§4.10). Raison : un seul lecteur de `state.db`, déjà éprouvé.
