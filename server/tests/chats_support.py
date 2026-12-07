@@ -56,7 +56,8 @@ def matches(conn, term: str) -> list[int]:
 
 
 def integrity(conn) -> None:
-    conn.execute("INSERT INTO chat_fts(chat_fts) VALUES('integrity-check')")
+    # rank=1 also compares the index with its content table, chat_messages.
+    conn.execute("INSERT INTO chat_fts(chat_fts, rank) VALUES('integrity-check', 1)")
 
 
 def populate_0011(path) -> None:
