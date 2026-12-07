@@ -287,7 +287,8 @@ def test_the_foreign_keys_cascade_and_unlink(at_head):
 
 def test_downgrade_removes_the_chat_and_keeps_the_rest(at_head):
     conn = connect(at_head.db_path)
-    add_message(conn, add_thread(conn), body=marker())
+    old_thread = add_thread(conn)
+    old_message = add_message(conn, old_thread, body=marker())
     conn.commit()
     conn.close()
     before = counts(at_head.db_path)
@@ -309,8 +310,10 @@ def test_downgrade_removes_the_chat_and_keeps_the_rest(at_head):
     command.upgrade(cfg, "head")
     assert schema_diff(at_head.db_url) == []
     conn = connect(at_head.db_path)
-    try:  # a reference a task still holds is never handed to a new message
-        assert add_message(conn, add_thread(conn)) == 2
+    try:  # no id handed out before the downgrade, held by a task or not, is handed out again
+        thread = add_thread(conn)
+        assert thread > old_thread
+        assert add_message(conn, thread) > old_message >= 2
         conn.commit()
     finally:
         conn.close()

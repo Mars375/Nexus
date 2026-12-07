@@ -142,16 +142,32 @@ def upgrade() -> None:
     _resume_message_ids()
 
 
+# A reference is never handed out twice, even across a downgrade then an upgrade: the
+# downgrade keeps the counters of both tables in sqlite_sequence (DROP TABLE removes them),
+# and the upgrade also starts above every `nx-chatmsg-<n>` a task holds.
+SEQUENCES = ("chat_threads", "chat_messages")
+
+
+def _seq(name: str) -> int:
+    found = op.get_bind().exec_driver_sql(
+        "SELECT max(seq) FROM sqlite_sequence WHERE name = ?", (name,)).scalar()
+    return found or 0
+
+
+def _set_seq(name: str, value: int) -> None:
+    bind = op.get_bind()
+    bind.exec_driver_sql("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
+    if value:
+        bind.exec_driver_sql("INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)",
+                             (name, value))
+
+
 def _resume_message_ids() -> None:
-    # After a downgrade then an upgrade, tasks may still hold `nx-chatmsg-<n>`: the sequence
-    # starts above the highest one so that no held reference is handed to a new message.
     held = op.get_bind().exec_driver_sql(
         "SELECT max(CAST(substr(origin_message_ref, 12) AS INTEGER)) FROM tasks "
         "WHERE origin_message_ref GLOB 'nx-chatmsg-[1-9]*'"
-    ).scalar()
-    if held:
-        op.get_bind().exec_driver_sql(
-            "INSERT INTO sqlite_sequence(name, seq) VALUES ('chat_messages', ?)", (held,))
+    ).scalar() or 0
+    _set_seq("chat_messages", max(_seq("chat_messages"), held))
 
 
 def downgrade() -> None:
@@ -164,6 +180,9 @@ def downgrade() -> None:
     op.drop_index("ix_chat_messages_in_reply_to", table_name="chat_messages")
     op.drop_index("ix_chat_messages_thread_id_at", table_name="chat_messages")
     op.drop_index("ix_chat_threads_last_message_at", table_name="chat_threads")
+    kept = {name: _seq(name) for name in SEQUENCES}
     # Child before parent: the migration engine has foreign_keys=ON.
     op.drop_table("chat_messages")
     op.drop_table("chat_threads")
+    for name, value in kept.items():
+        _set_seq(name, value)
