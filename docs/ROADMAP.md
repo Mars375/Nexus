@@ -146,7 +146,7 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 ## Prochaine action immédiate
 
-**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) : PR 0, 1 et 2 fusionnées (#205, #210, #212, sessions Claude Code lues) ; prochaine étape, la PR 3 (lecteur Codex).
+**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) clos (#204 : PR 0 à 7 fusionnées, sessions Claude Code, Codex et Hermes lues, tâche née d'un message) ; lot 2 (chat natif et passerelle Hermes, ADR-027) : cadrage en PR 0, prochaine étape la PR 1 (modèle du chat).
 
 ---
 
