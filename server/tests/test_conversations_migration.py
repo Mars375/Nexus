@@ -10,7 +10,7 @@ from migration_support import schema_diff
 from sqlalchemy import event
 
 from nexus import db as nexus_db
-from nexus import migrate
+from nexus import fts_tables, migrate
 from nexus.conversations import models
 
 TS = "2026-11-11T09:00:00+00:00"
@@ -123,7 +123,7 @@ def test_upgrading_a_populated_0009_database_keeps_every_row(at_0009):
     with sqlite3.connect(at_0009.db_path) as conn:
         for table in ("conversations", "conversation_messages", "conversation_cursors"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
-    assert version(at_0009.db_path) == head(at_0009.db_url) == "0011"
+    assert version(at_0009.db_path) == head(at_0009.db_url) == "0012"
 
 
 def test_the_migrated_schema_matches_the_models_once_fts_is_filtered(at_head):
@@ -131,7 +131,7 @@ def test_the_migrated_schema_matches_the_models_once_fts_is_filtered(at_head):
 
     unfiltered = schema_diff(at_head.db_url, filtered=False)
     assert {op for op, _table in unfiltered} == {"remove_table"}
-    assert sorted(table.name for _op, table in unfiltered) == sorted(models.FTS_TABLES)
+    assert sorted(table.name for _op, table in unfiltered) == sorted(fts_tables.FTS_TABLES)
 
 
 def test_the_fts_tables_are_exactly_the_filtered_names(at_head):

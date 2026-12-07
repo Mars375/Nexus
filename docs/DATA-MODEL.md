@@ -111,14 +111,20 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 
 ### 2.7 Conversation — native ou externe
 
+**Discussion native** (ADR-027, table `chat_threads`, migration `0012`). Une discussion du chat de Nexus est la **vérité** : elle vit dans `nexus.db`, n'est jamais purgée et reste dans chaque sauvegarde. Sa référence `nx-chat-<n>` est stable : les ids sont `AUTOINCREMENT`, une discussion supprimée ne rend jamais son id. `nx-conv-<n>` reste aux poignées de l'index des sessions externes, plus bas.
+
 | Champ | Notes |
 |---|---|
-| `id` | `nx-conv-<n>` (native) ou id externe (`telegram:<chat>`, `hermes-session:<id>`, `claude-session:<id>`…) |
-| `source` | `nexus`, `telegram`, `hermes`, `claude-code`, `codex` |
-| `participants` | acteurs |
-| `title` | |
-| `task` | ref optionnelle |
-| `last_message_at`, `measured_at` | |
+| `channel` | canal du chat (`hermes-gateway`) ; pas de CHECK : la liste grandira |
+| `agent` | l'agent à qui l'on parle (`helios`) |
+| `title` | texte masqué, 200 caractères au plus ; nul si absent |
+| `created_by` | l'acteur du jeton qui a ouvert la discussion |
+| `created_at` | instant de création |
+| `last_message_at` | non nul : posé à `created_at` à la création, pour qu'une discussion vide reste en haut de la liste (index `last_message_at, id`) |
+| `message_count` | nombre de messages |
+| `hermes_session_id` | session Hermes liée, unique ; contrôlée par le code, **jamais servie par l'API** |
+| `hermes_profile` | profil Hermes, posé au premier envoi |
+| `transcript_cursor` | avancement de la lecture du transcript Hermes, **jamais servi par l'API** |
 
 **Conversation externe indexée** (ADR-025, table `conversations`, migration `0010`). Une session de Claude Code, de Codex ou de Hermes, lue en liste blanche, est copiée **masquée** dans un index reconstructible de `nexus.db`. Sa référence `nx-conv-<n>` est une **poignée de la ligne d'index**, pas l'identité de la session : celle-ci reste `claude-session:<id>`, `codex-session:<id>` ou `hermes-session:<id>`, renvoyée dans `external_ref`. Une purge suivie d'une relecture donne à la même session une nouvelle poignée ; les ids sont `AUTOINCREMENT`, donc une poignée purgée n'est jamais réattribuée.
 
@@ -135,14 +141,27 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 
 ### 2.8 Message — native ou externe
 
+**Message natif** (ADR-027, table `chat_messages`, migration `0012`). Référence `nx-chatmsg-<n>`, **stable** (vérité, `AUTOINCREMENT`, jamais réattribuée), à l'inverse de la poignée `nx-msg-<n>` de l'index : une tâche pourra naître d'un message natif à partir de la PR 2 du lot 2 et la garder dans `origin_message_ref` (sans clé étrangère). La suppression d'une discussion emporte ses messages (`ON DELETE CASCADE`).
+
 | Champ | Notes |
 |---|---|
-| `id`, `conversation`, `from`, `to[]`, `at` | |
-| `kind` | `chat`, `question`, `answer`, `handoff`, `note`, `decision` |
-| `body` | contenu (secrets → `[REDACTED]`) |
-| `task` | ref optionnelle (tâche née du message, ou liée) |
+| `thread_id` | la discussion |
+| `direction` | `out` (envoyé par Nexus) ou `in` (réponse lue) (CHECK) |
+| `author` | sortant : l'acteur du jeton qui envoie ; entrant : l'agent |
+| `at` | instant affiché et ordre du fil (index `thread_id, at, id`) ; `created_at` : instant d'écriture dans Nexus |
+| `body` | texte **masqué**, de 1 à 16 000 caractères, sans caractère nul (CHECK) ; **immuable** (un déclencheur refuse toute réécriture) ; indexé par la FTS5 `chat_fts` |
+| `redacted`, `truncated` | masquage appliqué ; texte coupé (jamais pour un sortant) |
+| `state` | liste fermée (CHECK) : `queued`, `submitting`, `admitted`, `answered`, `failed`, `failed_after_submit`, `unknown`, `cancelled`, `lost`, `abandoned` pour un sortant, `received` pour un entrant |
+| `state_code` | code de l'échec ou de l'état, nul sinon |
+| `client_key` | sortant seulement, de 8 à 64 caractères, unique dans la discussion (double clic) |
+| `in_reply_to` | entrant seulement : le sortant auquel il répond (`ON DELETE SET NULL`) |
+| `admission_id` | sortant seulement, de 1 à 128 caractères |
+| `hermes_row_id` | ligne Hermes lue, unique dans la discussion (les deux directions) |
+| `submitted_at`, `admitted_at`, `settled_at` | instants du parcours, nuls tant qu'ils n'ont pas eu lieu |
 
-`from`, `to[]` et `kind` restent ceux des messages natifs. **Message externe indexé** (ADR-025, table `conversation_messages`) : référence `nx-msg-<n>`, poignée d'index comme `nx-conv-<n>` (`AUTOINCREMENT`).
+La base tient la forme de chaque direction (CHECK) : un entrant est `received`, sans `client_key` ni `admission_id` ; un sortant n'est jamais `received`, porte un `client_key`, ne répond à rien et n'est jamais coupé. Un index unique partiel garde **un seul message sortant en cours par discussion** (états `queued`, `submitting`, `admitted`, `unknown`).
+
+**Message externe indexé** (ADR-025, table `conversation_messages`) : référence `nx-msg-<n>`, poignée d'index comme `nx-conv-<n>` (`AUTOINCREMENT`).
 
 | Champ | Notes |
 |---|---|
@@ -272,7 +291,7 @@ Decision *─* Task
 | Donnée | Propriétaire | Nexus |
 |---|---|---|
 | Tâches, événements, runs, approbations, décisions, empreintes des jetons d'acteur | **Nexus** (`nexus.db`) | propriétaire |
-| Conversations nées dans Nexus | **Nexus** | propriétaire |
+| Discussions nées dans Nexus (`chat_threads`, `chat_messages`, ADR-027) | **Nexus** (`nexus.db`) | propriétaire ; sans purge automatique, supprimées par Loïc seulement ; **gardées par les sauvegardes** (une discussion supprimée survit dans les copies déjà faites jusqu'à leur rotation, `NEXUS_BACKUP_KEEP`) |
 | Travail confié à Hermes / Claude / Codex / Orca | l'exécutant | suit via `Run.external_ref` |
 | Chats Telegram, sessions Hermes/Claude/Codex | leur système | lit, indexe ; envoie via adaptateur (gated) |
 | Index des sessions Claude, Codex et Hermes (ADR-025) | reconstructible depuis leur système | copie **masquée** dans `nexus.db`, gardée 31 jours par défaut (`NEXUS_CONV_RETENTION_DAYS`), absente des sauvegardes ; aucune source lue sans réglage explicite |

@@ -9,7 +9,7 @@ from conftest import ActorClient, tailscale_json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from nexus import backup, migrate
+from nexus import backup, fts_tables, migrate
 from nexus.app import create_app
 from nexus.conversations import models as conv_models
 from nexus.conversations.models import Conversation, ConversationCursor, ConversationMessage
@@ -28,7 +28,7 @@ def test_the_conversation_tables_are_registered_on_the_metadata():
 
 def test_include_object_hides_only_the_fts_tables():
     def included(name, type_="table"):
-        return conv_models.include_object(None, name, type_, True, None)
+        return fts_tables.include_object(None, name, type_, True, None)
 
     assert conv_models.FTS_TABLES == {
         "conversation_fts", "conversation_fts_data", "conversation_fts_idx",

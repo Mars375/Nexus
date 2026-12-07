@@ -264,7 +264,7 @@ Règles du contact de tiers, fixées maintenant pour que le lot 3 n'ait qu'à le
 
 ### 6.1 Migration `0012_chats` (PR 1, L18)
 
-Réversible : `downgrade` supprime les déclencheurs, la FTS, puis les tables. Sonde FTS5 avant toute création (même raison qu'en `0010`).
+Réversible : `downgrade` supprime les déclencheurs, la FTS, les index, puis les tables ; descente destructive comme `0008` : les discussions sont perdues, la copie de démarrage et les sauvegardes les gardent, une tâche garde sa référence `nx-chatmsg-` (pas de clé étrangère) (M14 du plan de la PR 1). Sonde FTS5 avant toute création (même raison qu'en `0010`).
 
 **`chat_threads`** (`nx-chat-<n>`) :
 
@@ -275,7 +275,7 @@ Réversible : `downgrade` supprime les déclencheurs, la FTS, puis les tables. S
 | `agent` | `helios` (validé par le code contre les agents servis par le canal) |
 | `title` | masqué, 200 caractères au plus, nul permis (l'interface affiche « Discussion avec Helios » et la date) |
 | `created_by` | acteur du jeton (humain) |
-| `created_at`, `last_message_at` | `AwareDateTime` |
+| `created_at`, `last_message_at` | `AwareDateTime`, non nuls ; `last_message_at` posé à `created_at` à la création, pour qu'une discussion vide reste en haut de la liste ; index `ix_chat_threads_last_message_at (last_message_at, id)` (M3) |
 | `message_count` | recalculé par `COUNT(*)` dans la transaction qui écrit un message |
 | `hermes_session_id` | nul jusqu'au premier envoi ; règle P7 `[a-z0-9][a-z0-9_-]{0,127}`, vérifiée par le code (pas de CHECK) ; unique |
 | `hermes_profile` | profil au premier envoi ; un profil réglé différent ensuite fait refuser l'envoi (`profile_changed`) plutôt que d'écrire dans une session d'un autre profil |
@@ -288,23 +288,25 @@ Réversible : `downgrade` supprime les déclencheurs, la FTS, puis les tables. S
 | `id` | entier `AUTOINCREMENT` |
 | `thread_id` | clé étrangère `ON DELETE CASCADE`, indexée avec `at`, `id` |
 | `direction` | `out` ou `in` (CHECK) |
-| `author` | `loic` (sortant) ou `helios` (entrant) ; sans CHECK (ADR-005, comme le lot 1) |
-| `at` | `AwareDateTime` |
-| `body` | masqué, 1 à 16 000 caractères, sans NUL (CHECK) |
+| `author` | sortant : l'acteur du jeton qui envoie, le « qui » de l'audit du §5.3 (pas de `created_by` sur le message, M7) ; entrant : `helios` ; sans CHECK (ADR-005, comme le lot 1) |
+| `at` | `AwareDateTime`, non nul : instant affiché et ordre du fil ; `created_at` est l'instant d'écriture dans Nexus ; pour un sortant, `at = created_at` ; le choix pour un entrant revient à la PR 3 (M8) |
+| `body` | masqué, 1 à 16 000 caractères, sans NUL (CHECK) ; immuable, tenu par un déclencheur (M6) |
 | `redacted`, `truncated` | booléens |
 | `state` | `queued`, `submitting`, `admitted`, `answered`, `failed`, `failed_after_submit`, `unknown`, `cancelled`, `lost`, `abandoned`, `received` (CHECK) |
 | `state_code` | code fixe (liste blanche du §4), nul si rien à dire |
-| `client_key` | sortant ; unique avec `thread_id` |
-| `in_reply_to` | entrant : clé étrangère vers le message sortant, `ON DELETE SET NULL` |
-| `admission_id` | sortant, 128 caractères au plus, motif `[A-Za-z0-9_.:-]` |
-| `hermes_row_id` | sortant : la ligne `user` retrouvée ; entrant : la ligne `assistant` ; entier, unique avec `thread_id` (relecture idempotente) |
+| `client_key` | sortant ; unique avec `thread_id` ; de 8 à 64 caractères (CHECK), motif au code (M4) |
+| `in_reply_to` | entrant : clé étrangère vers le message sortant, `ON DELETE SET NULL` ; indexée (`ix_chat_messages_in_reply_to`, M9) |
+| `admission_id` | sortant, de 1 à 128 caractères (CHECK), motif `[A-Za-z0-9_.:-]` au code (M4) |
+| `hermes_row_id` | sortant : la ligne `user` retrouvée ; entrant : la ligne `assistant` ; entier, unique avec `thread_id` sur les deux directions à la fois (relecture idempotente, M9) |
 | `created_at`, `submitted_at`, `admitted_at`, `settled_at` | instants ; `submitted_at` posé au passage à `submitting` |
 
-Index unique partiel : `uq_chat_messages_one_pending` sur `thread_id` `WHERE direction = 'out' AND state IN ('queued','submitting','admitted','unknown')` (§4.5, §4.8). Le `submission_id` n'est pas stocké : il se dérive de l'id (`nexus-nx-chatmsg-<n>`).
+Index unique partiel : `uq_chat_messages_one_pending` sur `thread_id` `WHERE direction = 'out' AND state IN ('queued','submitting','admitted','unknown')` (§4.5, §4.8). Le `submission_id` n'est pas stocké : il se dérive de l'id (`nexus-nx-chatmsg-<n>`). Le texte de la clause est construit depuis la constante `PENDING` de `chats/models.py`, recopiée figée dans la migration ; un test compare le `sql` de `sqlite_master` à ce texte (M10).
 
-**`chat_fts`** : FTS5 à contenu externe sur `chat_messages.body`, `tokenize='unicode61 remove_diacritics 2'`, trois déclencheurs, comme `conversation_fts`.
+CHECK de forme par direction (`ck_chat_messages_direction_shape`, M4) : un entrant est `received`, sans `client_key` ni `admission_id` ; un sortant n'est jamais `received`, porte un `client_key`, ne répond à rien (`in_reply_to` nul) et n'est jamais coupé. Pas de CHECK sur `channel`, `agent`, `author`, `created_by`, `state_code`, `hermes_session_id`, `hermes_profile`, `transcript_cursor` ni sur la longueur de `title` (M5).
 
-- **Filtre `include_object`** : l'ensemble exact des noms écartés passe de 5 à 10 (`chat_fts` et ses quatre tables d'ombre). Il est déplacé de `nexus/conversations/models.py` vers un module partagé (`nexus/fts_tables.py`) importé par `migrations/env.py` et par les **sept** tests de migration (`test_actor_tokens_migration.py`, `test_approvals_migration.py`, `test_runs_migration.py`, `test_run_model_migration.py`, `test_task_follows_migration.py`, `test_conversations_migration.py`, `test_task_origin_message_migration.py`) ; ceux qui comparent à une révision fixe montent à `head` avant la comparaison (leçon de la PR 1 du lot 1).
+**`chat_fts`** : FTS5 à contenu externe sur `chat_messages.body`, `tokenize='unicode61 remove_diacritics 2'`, trois déclencheurs, mais pas les mêmes que ceux de `conversation_fts` : insertion, suppression (cascade comprise), et `chat_messages_body_immutable` qui refuse toute réécriture du corps (`RAISE(ABORT, 'chat_body_immutable')`) ; pas de déclencheur `AFTER UPDATE`, qui réécrirait la ligne FTS à chaque changement d'état (M6).
+
+- **Filtre `include_object`** : l'ensemble exact des noms écartés passe de 5 à 10 (`chat_fts` et ses quatre tables d'ombre). Il est déplacé de `nexus/conversations/models.py` vers un module partagé (`nexus/fts_tables.py`) importé par `migrations/env.py` et par `tests/migration_support.py` : les sept tests de migration passent tous par `migration_support.schema_diff` et n'importent pas le filtre eux-mêmes ; ils montent déjà à `head` avant de comparer (M2 du plan de la PR 1).
 - **Aucune colonne ajoutée à `tasks`** : une tâche née d'un message natif porte `origin_message_ref = "nx-chatmsg-<n>"` (stable), `origin_message_id` reste nul (il vise l'index du lot 1). `refs.py` reçoit une quatrième règle, `nx-chatmsg-[1-9][0-9]{0,11}`. Écartée : une colonne `origin_chat_message_id` (migration de `tasks` pour un lien que la référence stable donne déjà).
 - **Sauvegardes** : `backup.py` ne touche pas aux tables du chat (§3.5) ; un test vérifie qu'une copie les garde et qu'elle reste purgée de l'index du lot 1.
 - Écartés : un CHECK sur `channel` (voir la table) ; stocker les évènements de flux (§4.6) ; une table d'essais d'envoi (la machine d'état et ses instants suffisent).
@@ -395,7 +397,7 @@ Cas limites, à écrire avant le code (dans cet ordre de priorité) :
 8 ter. **Fins de tour** : Relire sur un `unknown` avec `admission_id`, reçu `terminal` en échec → `failed_after_submit`. Refus JSON-RPC de `prompt.submit` d'un code de la liste fermée « avant admission » → `failed` `gateway_refused`, Réessayer admis ; `admission_conflict` ou code hors liste → `unknown` `gateway_refused`, Réessayer refusé (409 `wrong_state`).
 8 quater. **Gestes concurrents** : Abandonner pendant une relecture en vol (Relire ou travailleur) dont le reçu est `terminal` → l'écriture finale constate l'état changé et n'écrit rien : aucune ligne de Helios rangée, le message reste `abandoned` ; inversement, une relecture validée avant le geste fait répondre au geste l'état courant.
 9. **Permissions** : toutes les routes `/api/chats…` et `/api/chat-channels`, avec chaque agent, rendent 403 avant 422 et 404 pour un corps bien formé ; un corps JSON mal formé rend 422 `json_invalid` avant le 403 (FastAPI décode le corps avant les dépendances, constat de la PR 7 du lot 1), sans écho ; `no-store` sur chaque réponse réussie ; `/api/chats/search` n'est pas lue comme une référence.
-10. **Données** : `0012` monte et descend ; écart de métadonnées vide dans les sept tests de migration ; suppression d'une discussion → messages et FTS vides (`secure_delete` déjà en place) ; une sauvegarde garde les discussions et reste vidée de l'index du lot 1 ; une tâche née de `nx-chatmsg-<n>` garde sa référence, « Née de » rend 404 une fois la discussion supprimée.
+10. **Données** (la PR 1 couvre la montée, la descente, l'écart de métadonnées, la sauvegarde et la cascade vers la FTS — `MATCH` vide, `integrity-check` vert ; l'**effacement réel des octets** d'une discussion supprimée — marqueur absent du fichier, `rebuild` de `chat_fts` et point de contrôle sous `secure_delete` — revient à la PR 2 avec `DELETE /api/chats`, car la commande `'delete'` de FTS5 laisse des segments jusqu'au `rebuild`) : `0012` monte et descend ; écart de métadonnées vide dans les sept tests de migration ; suppression d'une discussion → messages et FTS vides (`secure_delete` déjà en place) ; une sauvegarde garde les discussions et reste vidée de l'index du lot 1 ; une tâche née de `nx-chatmsg-<n>` garde sa référence, « Née de » rend 404 une fois la discussion supprimée.
 11. **Canal éteint** : sans `NEXUS_CHAT_HERMES_GATEWAY`, aucun processus lancé (compteur du faux `hermes` à zéro) et `POST /api/chats` rend 409 `channel_disabled`.
 12. **PR 6** : `telegram` admis seulement en `dm` ; `tui` refusé au démarrage dans `NEXUS_CONV_HERMES_SOURCES` ; un id `telegram` signalé par `redact` est sauté (P7).
 13. **Interface** (Vitest et Playwright sur la fausse passerelle) : envoi, « Helios répond… », réponse affichée sans recharger ; double clic → une requête ; chaque état et son geste ; un message affiché qui passe `queued → failed` **sans nouveau message** affiche « Non envoyé » et **Réessayer** au sondage suivant ; bascule Discussions / Sessions lues sans perdre la sélection ; recherche en deux groupes ; confirmation de masquage qui affiche le texte masqué complet et renvoie son empreinte.
@@ -445,6 +447,25 @@ Chacun est **choisi par l'agent sous la délégation totale de Loïc du 2026-11-
 - **L21** : sept PR, `architect` pour 1, 2, 3, 4 et 6 ; Abandonner livré avec le travailleur (PR 3), les autres gestes (PR 4) avant la vue (PR 5), pour qu'un tour perdu ait une sortie dès que le travailleur existe (§11).
 - **L22** : preuve réelle de la PR 3 déclenchée par le fil principal (deux tours de Helios au plus : une question sans outil, puis la commande soumise à approbation du §4.9, point 8). Raison : ADR-023 D8 (aucune CI ne lance de modèle) et la carte blanche de fin de projet (runs réels faits par l'agent) ; deux tours au plus, sur le modèle déjà configuré pour Helios, et la garantie de L16 n'est pas tenue pour acquise sans preuve (§14.6).
 
+### Plan de la PR 1 (2026-12-07)
+
+Précisions du plan `docs/superpowers/plans/2026-12-07-conversations-lot2-pr1.md`, **choisies par l'agent sous la délégation totale de Loïc du 2026-11-25** (ADR-024), confirmées par le fil principal le 2026-12-07 :
+
+- **M1** : `nexus/fts_tables.py`, pur, porte `shadow_set`, les dix noms et `include_object` ; une seule définition du filtre.
+- **M2** : seuls `migration_support.py`, `env.py`, `test_conversations_models.py` et deux lignes de `test_conversations_migration.py` changent pour le filtre.
+- **M3** : `last_message_at` non nul, posé à `created_at`.
+- **M4** : CHECK de forme par direction ; longueurs de `client_key` (8 à 64) et `admission_id` (1 à 128) ; motifs au code.
+- **M5** : pas de CHECK sur les listes et formes qui grandiront.
+- **M6** : corps immuable, tenu par un déclencheur ; pas d'`AFTER UPDATE`.
+- **M7** : `author` du sortant = l'acteur du jeton ; pas de `created_by` sur le message.
+- **M8** : `at` et `created_at` non nuls, rôles distincts.
+- **M9** : index `ix_chat_messages_thread_id_at` et `ix_chat_messages_in_reply_to` ; trois uniques.
+- **M10** : `uq_chat_messages_one_pending` construit depuis `PENDING`, comparé par un test.
+- **M11** : `chat_message_ref`, `parse_chat_message_ref` ; `is_message_ref` admet `nx-chatmsg-`.
+- **M12** : `chats/settings.py` autonome ; `NEXUS_CHAT_HERMES_GATEWAY` (0 ou 1, sinon refus de démarrer) et `NEXUS_CHAT_REPLY_MAX_MINUTES` (1 à 240, 30 par défaut).
+- **M13** : canal allumé = interrupteur **et** `NEXUS_HERMES_BIN` ; l'interrupteur seul laisse le canal éteint sans refuser le démarrage.
+- **M14** : descente destructive, comme `0008`.
+
 ## 13. Questions qui reviennent à Loïc
 
 Rien ne bloque le lot 2 : il n'exige ni connexion, ni jeton, ni achat, ni configuration de Hermes. Restent à Loïc (ADR-024, « Ce qui reste à Loïc ») :
@@ -467,7 +488,7 @@ Le reste est tranché ci-dessus.
 
 Nouveaux (serveur) : `server/src/nexus/chats/__init__.py`, `models.py`, `settings.py`, `api.py` (routes de lecture), `api_send.py` (envoi et gestes), `store.py` (écritures, machine d'état), `states.py` (fonction pure des transitions), `queries.py`, `gateway_cli.py` (`attach`), `gateway_client.py` (JSON-RPC, liste blanche), `sender.py`, `loop.py` ; `server/src/nexus/fts_tables.py` ; migration `server/src/nexus/migrations/versions/0012_chats.py`. Chacun visé sous 250 lignes.
 
-Modifiés (taille actuelle) : `server/src/nexus/app.py` (276 : boucle du chat, routeurs), `server/src/nexus/config.py` (347 : un appel à `chats/settings.py` ; en PR 6, `telegram` dans `HERMES_SOURCES_ADMITTED`), `server/src/nexus/permissions.py` (99 : `check_chats`), `server/src/nexus/conversations/refs.py` (51), `server/src/nexus/conversations/to_task.py` (52), `server/src/nexus/conversations/models.py` (164 : le filtre part vers `fts_tables.py`), `server/src/nexus/migrations/env.py`, `server/pyproject.toml` (`websockets` en dépendance directe), les sept tests de migration.
+Modifiés (taille actuelle) : `server/src/nexus/app.py` (276 : boucle du chat, routeurs), `server/src/nexus/config.py` (347 : un appel à `chats/settings.py` ; en PR 6, `telegram` dans `HERMES_SOURCES_ADMITTED`), `server/src/nexus/permissions.py` (99 : `check_chats`), `server/src/nexus/conversations/refs.py` (51), `server/src/nexus/conversations/to_task.py` (52), `server/src/nexus/conversations/models.py` (164 : le filtre part vers `fts_tables.py`), `server/src/nexus/migrations/env.py`, `server/pyproject.toml` (`websockets` en dépendance directe), `server/src/nexus/models.py` (import d'enregistrement des tables du chat), `server/tests/conftest.py` (fixture qui efface `NEXUS_CHAT_*`), `server/tests/migration_support.py` (le filtre vient de `fts_tables.py`), `test_conversations_models.py` et `test_conversations_migration.py` (tête `0012`, écart non filtré à dix noms).
 
 Interface : nouveaux fichiers sous `web/src/conversations/chats/` (§9) ; modifiés `web/src/conversations/ConversationsView.tsx` (184), `web/src/conversations/ConversationSearch.tsx`, `web/src/conversations/SourcesPanel.tsx`, `web/src/tasks/TaskPaneOrigin.tsx` (25).
 

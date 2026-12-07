@@ -2,8 +2,8 @@
 
 The index is rebuildable from the sources and never leaves `nexus.db`: each backup copy is
 emptied of it (`nexus.backup`). The FTS5 table `conversation_fts` and its shadow tables are
-created by migration 0010 in raw SQL; they are not in `Base.metadata`, and `include_object`
-hides exactly those five names from `compare_metadata`.
+created by migration 0010 in raw SQL; they are not in `Base.metadata`, and
+`nexus.fts_tables.include_object` hides exactly those five names from `compare_metadata`.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from nexus import fts_tables
 from nexus.db import AwareDateTime, Base
 
 SOURCES = ("claude-code", "codex", "hermes")
@@ -31,18 +32,11 @@ ROLES = ("user", "assistant")
 CURSOR_STATES = ("partial", "skipping", "ok", "too_large", "unreadable", "skipped_old")
 BODY_MAX = 16000
 
-FTS_TABLE = "conversation_fts"
-# The FTS5 table and its four shadow tables: an exact set, never a prefix.
-FTS_TABLES = frozenset(
-    {FTS_TABLE, *(f"{FTS_TABLE}_{part}" for part in ("data", "idx", "docsize", "config"))}
-)
+FTS_TABLE = fts_tables.CONVERSATION_FTS
+# The FTS5 table and its four shadow tables (the Alembic filter lives in `nexus.fts_tables`).
+FTS_TABLES = fts_tables.shadow_set(FTS_TABLE)
 FTS_PROBE = "CREATE VIRTUAL TABLE temp.nexus_fts5_probe USING fts5(x)"
 NO_FTS5 = "SQLite sans FTS5"
-
-
-def include_object(_object, name, type_, _reflected, _compare_to) -> bool:
-    """Alembic filter: hide the FTS tables (created in raw SQL), nothing else."""
-    return not (type_ == "table" and name in FTS_TABLES)
 
 
 def require_fts5(connect: Callable[[str], sqlite3.Connection] = sqlite3.connect) -> None:

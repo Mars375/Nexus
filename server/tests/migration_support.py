@@ -4,8 +4,8 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine
 
-from nexus.conversations.models import include_object
 from nexus.db import Base
+from nexus.fts_tables import include_object
 
 
 def schema_diff(db_url: str, *, filtered: bool = True) -> list:

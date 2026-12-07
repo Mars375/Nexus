@@ -3,6 +3,10 @@
 L'index des conversations, lui, se reconstruit depuis les sources : chaque copie en est vidée
 avant sa publication (ADR-025, D10), pour qu'aucune sauvegarde ne garde une conversation au-delà
 de sa purge.
+
+Les discussions du chat natif (`chat_threads`, `chat_messages`, ADR-027), elles, sont de la vérité :
+chaque copie les garde, avec leurs ids et leur index `chat_fts`. Une discussion supprimée survit
+dans les copies déjà faites jusqu'à leur rotation (`NEXUS_BACKUP_KEEP`).
 """
 
 from __future__ import annotations
@@ -47,7 +51,7 @@ def _utcnow() -> datetime:
 
 def backup(db_path: Path, backup_dir: Path, keep: int) -> Path:
     """Copie cohérente (API de sauvegarde SQLite), vidée de l'index des conversations, publiée
-    seulement si complète, puis rotation.
+    seulement si complète, puis rotation. Les discussions du chat natif y restent (ADR-027).
 
     La source est ouverte en lecture seule : une base absente fait échouer la sauvegarde
     au lieu d'en créer une vide. Un échec efface la copie partielle et ses fichiers voisins.
@@ -81,7 +85,11 @@ def _open_copy(path: Path) -> sqlite3.Connection:
 
 
 def _strip_conversations(path: Path) -> None:
-    """Empty the conversation index of the copy at `path` (spec §7.3); tolerate an older schema."""
+    """Empty the conversation index of the copy at `path` (spec §7.3); tolerate an older schema.
+
+    Only the tables of `_STRIP_STATEMENTS` are emptied: the native chat is truth and stays in the
+    copy, ids and `sqlite_sequence` included (VACUUM keeps INTEGER PRIMARY KEY ids, ADR-027).
+    """
     conn = _open_copy(path)
     try:
         # The copy inherits WAL from the source header; MEMORY leaves no -wal/-shm beside it.
