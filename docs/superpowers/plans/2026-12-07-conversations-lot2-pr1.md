@@ -299,4 +299,13 @@ Chaque tâche finit par ses tests verts et un commit ; le hook n'exécute que le
 
 ## 13. Écarts d'exécution
 
-(À remplir par l'implémenteur.)
+Relevés par l'implémenteur le 2026-12-07 :
+
+- **Vérifications préalables** : `"0011"` n'est figé que dans `test_conversations_migration.py` ; `is_message_ref` n'est appelé que par les tests (élargir la règle ne change aucune route avant la PR 2) ; aucun test ne compare un ensemble exact de tables de la base à `head` ; `include_object` n'avait que les trois consommateurs du constat 1.
+- **§2, introduction** : « reportées au cadrage (tâche 8) » corrigé en « tâche 6 » (la tâche des docs).
+- **`test_chats_pending_index.py` non créé** : les cas 1 à 18 tiennent dans `test_chats_migration.py` (429 lignes, sous 600) ; le découpage prévu n'était qu'en cas de dépassement.
+- **`chats/models.py`** porte aussi `PENDING_WHERE` et `DIRECTION_SHAPE` (texte des clauses, construit une fois) ; le cas 14 compare aussi `PENDING_WHERE` au texte attendu. La migration garde sa copie figée.
+- **Cas en plus** : `chat_message_ref` refuse aussi `False`, `1.0`, `"1"` et `None` ; `parse_chat_message_ref` refuse aussi la chaîne vide ; la construction directe de `ChatSettings` refuse aussi `reply_max_minutes=30.0` et `hermes_gateway=None` ; le cas 29 est tenu par un test en deux étapes paramétrées (pose, puis vérifie l'absence).
+- **`test_chats_backup.py`** réutilise `fill` et `CONVERSATION_TABLES` de `test_conversations_backup.py` (import du module de test) plutôt que de recopier le remplissage de l'index du lot 1. Les cas 31 à 34 passent sans toucher `_strip_conversations` ; seules ses docstrings changent.
+- **Ordre TDD de la tâche 3** : `chats/models.py` a été rédigé pendant que le hook de la tâche 1 tournait, mais les tests de la tâche 3 ont été vus rouges (42 échecs) avant la migration `0012` et l'import d'enregistrement dans `nexus/models.py`.
+- **Hook** : le premier essai du commit de la tâche 3 s'est figé sur `test_a_cancelled_job_is_closed` (faux processus enfant jamais mort, instabilité connue, #229), sans lien avec ce changement ; le test seul repasse, et le second essai a passé la suite serveur complète (4539 réussis).
