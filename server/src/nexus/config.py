@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from nexus.chats.settings import ChatSettings
 from nexus.hosts import normalize_host
 
 TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
@@ -249,6 +250,8 @@ class Settings:
     conv_poll_seconds: int = 60
     conv_since_days: int = 31
     conv_retention_days: int = 31
+    # Native chat channel (ADR-027): off by default, checked by its own `__post_init__`.
+    chats: ChatSettings = ChatSettings()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hosts", _normalize_hosts(self.hosts))
@@ -344,4 +347,5 @@ class Settings:
             conv_poll_seconds=_env_number("conv_poll_seconds", 60),
             conv_since_days=_env_number("conv_since_days", 31),
             conv_retention_days=_env_number("conv_retention_days", 31),
+            chats=ChatSettings.from_env(),
         )

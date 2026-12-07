@@ -259,6 +259,14 @@ def no_conversation_sources_from_the_shell(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def no_chat_channel_from_the_shell(monkeypatch):
+    """Same for the native chat channel (ADR-027): Loïc exports these for the real proof of PR 3,
+    and the suite must neither turn the channel on nor read his bound."""
+    for name in ("NEXUS_CHAT_HERMES_GATEWAY", "NEXUS_CHAT_REPLY_MAX_MINUTES"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(scope="session")
 def child_temp(tmp_path_factory) -> str:
     """One folder for the whole session: `<basetemp>/child-temp0`, a sibling of every `tmp_path`."""
