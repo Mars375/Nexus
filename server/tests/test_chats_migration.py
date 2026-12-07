@@ -168,7 +168,7 @@ def test_ids_are_never_handed_out_again(at_head):
         add_message(conn, thread, state="answered")
         top = add_message(conn, thread)
         conn.execute("DELETE FROM chat_messages WHERE id = ?", (top,))
-        assert (top, add_message(conn, thread)) == (2, 3)
+        assert (top, add_message(conn, thread)) == (3, 4)  # the seeded task holds nx-chatmsg-1
         conn.commit()
     finally:
         conn.close()
@@ -178,7 +178,7 @@ def test_a_task_keeps_its_chat_reference_when_the_thread_goes(at_head):
     conn = connect(at_head.db_path)
     try:
         thread = add_thread(conn)
-        assert add_message(conn, thread) == 1
+        assert add_message(conn, thread) == 2  # nx-chatmsg-1 is held by the seeded task
         conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread,))
         assert conn.execute("SELECT origin_message_ref FROM tasks").fetchall() == [
             ("nx-chatmsg-1",)
@@ -308,6 +308,12 @@ def test_downgrade_removes_the_chat_and_keeps_the_rest(at_head):
 
     command.upgrade(cfg, "head")
     assert schema_diff(at_head.db_url) == []
+    conn = connect(at_head.db_path)
+    try:  # a reference a task still holds is never handed to a new message
+        assert add_message(conn, add_thread(conn)) == 2
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def test_the_migration_fails_closed_without_fts5(at_0011, monkeypatch):

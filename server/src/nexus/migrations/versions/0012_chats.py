@@ -139,6 +139,19 @@ def upgrade() -> None:
     op.execute(FTS)
     for name, body in TRIGGERS.items():
         op.execute(f"CREATE TRIGGER {name} {body}")
+    _resume_message_ids()
+
+
+def _resume_message_ids() -> None:
+    # After a downgrade then an upgrade, tasks may still hold `nx-chatmsg-<n>`: the sequence
+    # starts above the highest one so that no held reference is handed to a new message.
+    held = op.get_bind().exec_driver_sql(
+        "SELECT max(CAST(substr(origin_message_ref, 12) AS INTEGER)) FROM tasks "
+        "WHERE origin_message_ref GLOB 'nx-chatmsg-[1-9]*'"
+    ).scalar()
+    if held:
+        op.get_bind().exec_driver_sql(
+            "INSERT INTO sqlite_sequence(name, seq) VALUES ('chat_messages', ?)", (held,))
 
 
 def downgrade() -> None:
