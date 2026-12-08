@@ -121,36 +121,36 @@ def get_conversation(session: Session, conversation_id: int,
         Conversation.id == conversation_id, _visible(Conversation.source, visible))).first()
 
 
-def _key(message: ConversationMessage) -> Position:
-    return Position(message.at.astimezone(UTC), message.id)
+def _key(row) -> Position:
+    return Position(row.at.astimezone(UTC), row.id)
 
 
-def _after(position: Position, *, strict: bool = True):
-    at, row = ConversationMessage.at, ConversationMessage.id
+def _after(model, position: Position, *, strict: bool = True):
+    at, row = model.at, model.id
     return or_(at > position.at, and_(at == position.at,
                                       row > position.id if strict else row >= position.id))
 
 
-def _before(position: Position, *, strict: bool = True):
-    at, row = ConversationMessage.at, ConversationMessage.id
+def _before(model, position: Position, *, strict: bool = True):
+    at, row = model.at, model.id
     return or_(at < position.at, and_(at == position.at,
                                       row < position.id if strict else row <= position.id))
 
 
-def message_page(session: Session, conversation_id: int, *, after: Position | None,
-                 before: Position | None, limit: int
-                 ) -> tuple[list[ConversationMessage], bool, bool]:
-    """`(messages in order, more before, more after)`. Without a cursor: the last `limit`."""
-    mine = ConversationMessage.conversation_id == conversation_id
-    query = select(ConversationMessage).where(mine)
-    ascending = (ConversationMessage.at, ConversationMessage.id)
-    descending = (ConversationMessage.at.desc(), ConversationMessage.id.desc())
+def ordered_page(session: Session, model, mine, *, after: Position | None,
+                 before: Position | None, limit: int) -> tuple[list, bool, bool]:
+    """A page of the rows of `model` matching `mine`, ordered by `(model.at, model.id)`:
+    `(rows in order, more before, more after)`. Without a cursor: the last `limit`. Shared by
+    a thread of the index and a native discussion (plan lot 2 PR 2, N16)."""
+    query = select(model).where(mine)
+    ascending = (model.at, model.id)
+    descending = (model.at.desc(), model.id.desc())
     if after is not None:
-        rows = list(session.scalars(query.where(_after(after)).order_by(*ascending)
+        rows = list(session.scalars(query.where(_after(model, after)).order_by(*ascending)
                                     .limit(limit + 1)).all())
     else:
         if before is not None:
-            query = query.where(_before(before))
+            query = query.where(_before(model, before))
         rows = list(session.scalars(query.order_by(*descending).limit(limit + 1)).all())
         rows.reverse()
     extra = len(rows) > limit
@@ -161,12 +161,21 @@ def message_page(session: Session, conversation_id: int, *, after: Position | No
         return bool(session.scalar(select(exists().where(mine, condition))))
 
     if rows:
-        more_before = (extra and after is None) or any_where(_before(_key(rows[0])))
-        more_after = (extra and after is not None) or any_where(_after(_key(rows[-1])))
+        more_before = (extra and after is None) or any_where(_before(model, _key(rows[0])))
+        more_after = (extra and after is not None) or any_where(_after(model, _key(rows[-1])))
     else:
-        more_before = after is not None and any_where(_before(after, strict=False))
-        more_after = before is not None and any_where(_after(before, strict=False))
+        more_before = after is not None and any_where(_before(model, after, strict=False))
+        more_after = before is not None and any_where(_after(model, before, strict=False))
     return rows, more_before, more_after
+
+
+def message_page(session: Session, conversation_id: int, *, after: Position | None,
+                 before: Position | None, limit: int
+                 ) -> tuple[list[ConversationMessage], bool, bool]:
+    """`(messages in order, more before, more after)`. Without a cursor: the last `limit`."""
+    return ordered_page(session, ConversationMessage,
+                        ConversationMessage.conversation_id == conversation_id,
+                        after=after, before=before, limit=limit)
 
 
 def source_counts(session: Session, visible: Collection[str]) -> dict[str, tuple[int, int]]:

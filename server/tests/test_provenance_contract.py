@@ -8,20 +8,25 @@ import sys
 from datetime import datetime
 
 import pytest
+from chats_support import new_thread, seed_out
 from conversations_api_support import enabled_settings, message_ids
 from conversations_api_support import seed as seed_conversation
 from runs_support import dispatch, register
 
+from nexus.chats.settings import ChatSettings
+
 AT = "2026-09-29T09:05:00+02:00"
 # Query parameters a route requires; `q` must match a seeded message (an empty `hits` list would
 # leave nothing to check).
-QUERY = {"/api/conversations/search": {"q": "pont"}}
+QUERY = {"/api/conversations/search": {"q": "pont"}, "/api/chats/search": {"q": "pont"}}
 
 
 @pytest.fixture
 def settings(tmp_path):
     # Both conversation readers set: without them the API hides every seeded conversation (O3).
-    return enabled_settings(tmp_path)
+    # The chat channel on (a Hermes binary that does not exist: nothing is registered nor run).
+    return enabled_settings(tmp_path, chats=ChatSettings(hermes_gateway=True),
+                            hermes_bin=str(tmp_path / "pas-de-hermes"))
 
 
 def fill_path(path: str, values: dict[str, str]) -> str:
@@ -101,8 +106,13 @@ def seed(client) -> dict[str, str]:
     run = res.json()["id"]
     conversation = seed_conversation(client, bodies=["Pont levis", "pont suspendu"])
     message = message_ids(client, conversation)[0]
+    # A native thread, an outgoing message and an incoming one (ADR-027).
+    chat = new_thread(client)
+    chat_message = seed_out(client, chat, "queued", body="pont levis")
+    seed_out(client, chat, "received", body="pont suspendu", direction="in")
     return {"task_ref": task, "event_ref": event, "approval_ref": approval,
-            "run_ref": run, "conv_ref": conversation, "msg_ref": f"nx-msg-{message}"}
+            "run_ref": run, "conv_ref": conversation, "msg_ref": f"nx-msg-{message}",
+            "chat_ref": chat, "chat_msg_ref": f"nx-chatmsg-{chat_message}"}
 
 
 def api_get_routes(app) -> list[str]:
@@ -152,6 +162,8 @@ def test_the_walker_sees_every_router(client):
     assert "/api/approvals/{approval_ref}" in routes, "routeur approvals oublié"
     assert "/api/conversations" in routes, "routeur conversations oublié"
     assert "/api/conversation-sources" in routes, "routeur conversation-sources oublié"
+    assert "/api/chats/{chat_ref}" in routes, "routeur chats oublié"
+    assert "/api/chat-channels" in routes, "routeur chat-channels oublié"
 
 
 def test_a_required_query_parameter_without_a_value_fails_loudly(client, monkeypatch):
