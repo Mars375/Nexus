@@ -3,6 +3,7 @@
 The fake `hermes` of the channel will join this module with PR 3.
 """
 
+import random
 import sqlite3
 import uuid
 
@@ -211,3 +212,7 @@ def db_bytes(settings) -> bytes:
     data = settings.db_path.read_bytes()
     wal = settings.db_path.with_name(settings.db_path.name + "-wal")
     return data + (wal.read_bytes() if wal.exists() else b"")
+
+
+# A key the masking changes (drawn from a fixed seed: `redact` flags most, not all, random hex).
+HEX_KEY = f"{random.Random(230).getrandbits(128):032x}"

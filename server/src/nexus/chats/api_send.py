@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from nexus.auth.deps import Authenticated
-from nexus.chats import api, http, store
+from nexus.chats import api, compose, http, store
 from nexus.chats import settings as chat_settings
 from nexus.chats.models import ChatThread
-from nexus.chats.schemas import ChatIn, ChatThreadOut
+from nexus.chats.schemas import ChatIn, ChatMessageIn, ChatMessageOut, ChatThreadOut
 from nexus.clock import now
 from nexus.config import Settings
 
@@ -56,3 +56,56 @@ def create_chat(body: ChatIn, request: Request, session: SessionDep,
     with http.db_errors("create"):
         thread = store.create_thread(session, actor, body.title)
     return api.thread_out(thread, now())
+
+
+def _composed(body: ChatMessageIn) -> compose.Composed:
+    """Steps 4 to 6 of N3: the raw text, the key, then the masked text."""
+    try:
+        compose.check_raw(body.text)
+        compose.check_client_key(body.client_key)
+        return compose.mask(body.text)
+    except compose.TextRefused as refused:
+        raise http.refused(422, refused.code, refused.message) from None
+
+
+def _confirm_required(composed: compose.Composed) -> HTTPException:
+    """The only answer that carries a text: the masked one, to the human who just wrote it."""
+    return HTTPException(409, {
+        "code": "redaction_confirm_required",
+        "message": "texte masqué : Helios recevra exactement ce texte ; confirme-le",
+        "redacted_text": composed.masked, "redacted_sha256": composed.sha256,
+    }, headers=http.NO_STORE)
+
+
+@router.post("/chats/{chat_ref}/messages", status_code=202)
+def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response: Response,
+                 session: SessionDep, actor: ActorDep) -> ChatMessageOut:
+    """Write the message `queued` (202); the same key and body again is a 200 read-back."""
+    settings = request.app.state.settings
+    with http.db_errors("send"):
+        thread = api.load_thread(session, chat_ref)
+        composed = _composed(body)
+        try:
+            found = store.replay(session, thread.id, body.client_key, composed.masked)
+            if found is not None:
+                response.status_code = 200
+                return api.message_out(found, now())
+            if not _served(settings, thread):
+                raise _channel_disabled()
+            if (thread.hermes_session_id is not None
+                    and thread.hermes_profile != settings.hermes_profile):
+                raise http.refused(409, "profile_changed",
+                                   "profil Hermes changé depuis le début de cette discussion : "
+                                   "ouvre une nouvelle discussion")
+            store.check_turn(session, thread.id)
+            if compose.confirmation_needed(composed, body.confirm_redacted_sha256):
+                raise _confirm_required(composed)
+            message, created = store.enqueue(session, thread.id, actor, composed,
+                                             body.client_key)
+        except store.Refusal as refusal:
+            raise _refusal(refusal) from None
+        except store.ThreadGone:
+            raise http.thread_not_found() from None
+    if not created:
+        response.status_code = 200
+    return api.message_out(message, now())

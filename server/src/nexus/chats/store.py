@@ -18,10 +18,13 @@ import logging
 import math
 from datetime import datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from nexus.chats.models import TITLE_MAX, ChatThread
+from nexus.chats import queries
+from nexus.chats.compose import Composed
+from nexus.chats.models import TITLE_MAX, ChatMessage, ChatThread
 from nexus.clock import now
 from nexus.conversations import masking
 
@@ -94,3 +97,79 @@ def create_thread(session: Session, actor: str, title: str | None) -> ChatThread
     session.add(thread)
     session.commit()
     return thread
+
+
+def replay(session: Session, thread_id: int, client_key: str, masked: str
+           ) -> ChatMessage | None:
+    """The message this key already wrote with the same masked body; a refusal when the key
+    wrote something else (N6); None when the key is new."""
+    found = queries.by_key(session, thread_id, client_key)
+    if found is None:
+        return None
+    if found.body != masked:
+        raise _client_key_reused()
+    return found
+
+
+def _holder_refusal(holder: ChatMessage | None) -> Refusal:
+    if holder is not None and holder.state == "unknown":
+        return _turn_unsettled()
+    return reply_pending()
+
+
+def _check_rate(session: Session, at: datetime, allowed: int) -> None:
+    count, oldest = queries.sent_since(session, at - RATE_WINDOW)
+    if count > allowed:
+        raise _rate_limited(oldest, at)
+
+
+def check_turn(session: Session, thread_id: int) -> None:
+    """The refusals of state read before any write (N3, steps 10 to 12; N8): a message in
+    progress in this thread, 4 turns in progress, 30 sends in the hour."""
+    holder = queries.pending_of(session, thread_id)
+    if holder is not None:
+        raise _holder_refusal(holder)
+    if queries.in_flight(session) >= CAPACITY:
+        raise _capacity()
+    _check_rate(session, now(), RATE_MAX - 1)
+
+
+def _lost(session: Session, thread_id: int, client_key: str, masked: str) -> ChatMessage:
+    """After an `IntegrityError` (rolled back): what won (N9)."""
+    found = replay(session, thread_id, client_key, masked)
+    if found is not None:
+        return found
+    if queries.get_thread(session, thread_id) is None:
+        raise ThreadGone  # deleted between the read and the INSERT (foreign key)
+    # The message in progress may already have settled: `reply_pending`, the view reads again.
+    raise _holder_refusal(queries.pending_of(session, thread_id))
+
+
+def enqueue(session: Session, thread_id: int, actor: str, composed: Composed,
+            client_key: str) -> tuple[ChatMessage, bool]:
+    """Write the outgoing message `queued`, then count under the write lock (N9). Returns the
+    message and whether it was just created (False: a replay that won the race)."""
+    at = now()
+    message = ChatMessage(thread_id=thread_id, direction="out", author=actor, at=at,
+                          body=composed.masked, redacted=composed.changed, truncated=False,
+                          state="queued", client_key=client_key, created_at=at)
+    session.add(message)
+    try:
+        session.flush()  # the first write: BEGIN, then the write lock
+    except IntegrityError:
+        session.rollback()
+        return _lost(session, thread_id, client_key, composed.masked), False
+    try:
+        if queries.in_flight(session) > CAPACITY:
+            raise _capacity()
+        _check_rate(session, at, RATE_MAX)
+    except Refusal:
+        session.rollback()
+        raise
+    count = select(func.count()).select_from(ChatMessage).where(
+        ChatMessage.thread_id == thread_id).scalar_subquery()
+    session.execute(update(ChatThread).where(ChatThread.id == thread_id)
+                    .values(message_count=count, last_message_at=at)
+                    .execution_options(synchronize_session=False))
+    session.commit()
+    return message, True
