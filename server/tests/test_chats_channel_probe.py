@@ -6,6 +6,7 @@ thread; never a WebSocket. The answer names neither URL, port, ticket, profile n
 
 import threading
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from chats_support import chat_settings, forbid_processes
@@ -44,11 +45,24 @@ def fake(tmp_path):
     return make_fake_gateway(tmp_path / "fake")
 
 
+class Clock:
+    """The probe's two clocks: the wall one (`last_check_at`) and the monotonic one (the
+    interval). `advance` moves both by the same seconds unless the wall jumps (a change of
+    offset)."""
+
+    def __init__(self):
+        self.at, self.mono = T0, 1000.0
+
+    def advance(self, seconds: float, wall: datetime | None = None) -> None:
+        self.mono += seconds
+        self.at = wall if wall is not None else self.at + timedelta(seconds=seconds)
+
+
 @pytest.fixture
 def clock(monkeypatch):
-    """The probe's clock, moved by the test."""
-    state = {"at": T0}
-    monkeypatch.setattr(channel, "now", lambda: state["at"])
+    state = Clock()
+    monkeypatch.setattr(channel, "now", lambda: state.at)
+    monkeypatch.setattr(channel, "monotonic", lambda: state.mono)
     return state
 
 
@@ -109,14 +123,30 @@ def test_channel_probe_at_most_once_a_minute(tmp_path, fake, clock):
     set_answers(fake.parent, ready(ticket()))
     with app_client(gateway_settings(tmp_path, fake)) as client:
         read_channel(client)
-        clock["at"] = T0 + timedelta(seconds=59)
+        clock.advance(59)
         found, _ = read_channel(client)
         assert len(calls(fake)) == 1
         assert datetime.fromisoformat(found["last_check_at"]) == T0
-        clock["at"] = T0 + timedelta(seconds=60)
+        clock.advance(1)
         found, _ = read_channel(client)
     assert len(calls(fake)) == 2
     assert datetime.fromisoformat(found["last_check_at"]) == T0 + timedelta(seconds=60)
+
+
+def test_the_interval_ignores_a_change_of_offset(tmp_path, fake, clock):
+    # Europe/Paris, 2026-03-29: 01:59:50 then 03:00:05 is 15 s, not an hour.
+    paris = ZoneInfo("Europe/Paris")
+    clock.at = datetime(2026, 3, 29, 1, 59, 50, tzinfo=paris)
+    set_answers(fake.parent, ready(ticket()))
+    with app_client(gateway_settings(tmp_path, fake)) as client:
+        read_channel(client)
+        clock.advance(15, wall=datetime(2026, 3, 29, 3, 0, 5, tzinfo=paris))
+        read_channel(client)
+        assert len(calls(fake)) == 1
+        # 2026-10-25, the hour repeated: the wall goes back, the interval still ends at 60 s.
+        clock.advance(60, wall=datetime(2026, 10, 25, 2, 15, tzinfo=paris))
+        read_channel(client)
+    assert len(calls(fake)) == 2
 
 
 def test_concurrent_probes_spawn_one_attach(tmp_path, fake, clock):
@@ -145,7 +175,7 @@ def test_a_running_probe_serves_the_previous_state(tmp_path, fake, clock):
     with app_client(gateway_settings(tmp_path, fake)) as client:
         client.token_for("loic")
         assert read_channel(client)[0]["code"] == "gateway_inaccessible"
-        clock["at"] = T0 + timedelta(seconds=60)
+        clock.advance(60)
         probe = threading.Thread(target=lambda: out.setdefault("probe", read_channel(client)))
         probe.start()
         wait_until(lambda: len(calls(fake)) == 2, "the second attach is running")

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
+from time import monotonic
 
 from nexus.chats import gateway_cli
 from nexus.clock import now
@@ -34,6 +35,9 @@ class ChannelProbe:
     def __init__(self) -> None:
         self._running = threading.Lock()
         self._last: ChannelState | None = None
+        # When the last check ended, on the monotonic clock: `now()` is Europe/Paris, and two
+        # aware instants of one zone subtract without their change of offset.
+        self._checked_at: float | None = None
 
     def read(self, settings) -> ChannelState | None:
         """The current state, checked again when the last check is a minute old; None while a
@@ -42,10 +46,11 @@ class ChannelProbe:
             return self._last
         try:
             last = self._last
-            if last is not None and now() - last.last_check_at < timedelta(seconds=PROBE_SECONDS):
+            if last is not None and monotonic() - self._checked_at < PROBE_SECONDS:
                 return last
             state, code = check(settings)
             self._last = ChannelState(state, code, now())
+            self._checked_at = monotonic()
             return self._last
         finally:
             self._running.release()

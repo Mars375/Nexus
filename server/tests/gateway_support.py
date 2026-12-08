@@ -37,6 +37,22 @@ if sys.argv[1:] != ["gateway", "attach", "--json"]:
     sys.exit(2)  # nothing else is ever served, `--start` and `--recover` least of all
 answers = json.loads((here / "scenario.json").read_text(encoding="utf-8"))
 answer = answers[min(count, len(answers) - 1)]
+if answer.get("child"):  # a descendant that holds stdout, off any console, same group
+    import subprocess
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; [time.sleep(0.05) for _ in range(1200)]"],
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+    (here / "child.tmp").write_text(str(child.pid))
+    os.replace(here / "child.tmp", here / "child.pid")
+if answer.get("flood"):  # stdout without end (bounded)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        try:
+            sys.stdout.buffer.write(b"x" * 65536)
+            sys.stdout.buffer.flush()
+        except OSError:
+            sys.exit(1)
 if answer.get("hold"):  # wait for the test to release it (bounded)
     release = here / "release"
     end = time.monotonic() + 30
@@ -73,7 +89,7 @@ def make_fake_gateway(folder: Path, *answers: dict) -> Path:
 def set_answers(folder: Path, *answers: dict) -> None:
     (folder / "scenario.json").write_text(json.dumps(list(answers) or [answer()]),
                                          encoding="utf-8")
-    for name in ("state.json", "release"):
+    for name in ("state.json", "release", "child.pid"):
         stale = folder / name
         if stale.exists():
             stale.unlink()
@@ -114,9 +130,35 @@ def payload(ticket_value: str, **changes) -> dict:
 
 
 def answer(stdout: dict | str | None = None, *, exit: int = 0, stderr: str = "",
-           hang: bool = False, hold: bool = False) -> dict:
+           hang: bool = False, hold: bool = False, child: bool = False,
+           flood: bool = False) -> dict:
     out = "" if stdout is None else stdout if isinstance(stdout, str) else json.dumps(stdout)
-    return {"stdout": out, "exit": exit, "stderr": stderr, "hang": hang, "hold": hold}
+    return {"stdout": out, "exit": exit, "stderr": stderr, "hang": hang, "hold": hold,
+            "child": child, "flood": flood}
+
+
+def child_pid(binary: Path) -> int | None:
+    """The pid of the descendant an answer with `child=True` started, once written."""
+    try:
+        return int((binary.parent / "child.pid").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def kill_pid(pid: int) -> None:
+    """Cleanup after a failed assertion: never leave the descendant running."""
+    import os
+    import signal
+    import subprocess
+
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def ready(ticket_value: str, **changes) -> dict:

@@ -6,8 +6,10 @@ spies on `Popen` and `subprocess.run` start nothing at all.
 
 import json
 import logging
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 from chats_support import chat_settings, marker
@@ -16,6 +18,8 @@ from gateway_support import (
     PROTOCOL,
     answer,
     calls,
+    child_pid,
+    kill_pid,
     make_fake_gateway,
     payload,
     ready,
@@ -146,9 +150,10 @@ def test_attach_opens_no_window(settings, popen_spy):
     [(argv, kwargs)] = popen_spy.calls
     assert argv[1:] == ["gateway", "attach", "--json"]
     assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.DEVNULL
-    if WINDOWS:
+    if WINDOWS:  # in a job: started suspended, resumed once assigned; never DETACHED_PROCESS
         expected = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        assert kwargs["creationflags"] == expected
+        assert kwargs["creationflags"] & expected == expected
+        assert not kwargs["creationflags"] & subprocess.DETACHED_PROCESS
     else:
         assert kwargs["start_new_session"] is True
 
@@ -163,11 +168,47 @@ def test_attach_exit_codes_map_to_fixed_codes(settings, fake, exit_code, code):
     assert code_of(settings, fake, answer(payload(ticket()), exit=exit_code)) == code
 
 
+def descendant_is_stopped(fake) -> None:
+    """The descendant the fake started is gone; killed here if the assertion fails."""
+    pid = child_pid(fake)
+    assert pid is not None, "the fake started no descendant"
+    try:
+        wait_until(lambda: not alive(pid), "the descendant is stopped", timeout=10)
+    finally:
+        if alive(pid):
+            kill_pid(pid)
+
+
 def test_attach_timeout_kills_the_tree(settings, fake, monkeypatch):
-    monkeypatch.setattr(gateway_cli, "ATTACH_SECONDS", 1.0)
-    assert code_of(settings, fake, answer(hang=True)) == "gateway_down"
+    monkeypatch.setattr(gateway_cli, "ATTACH_SECONDS", 2.0)
+    assert code_of(settings, fake, answer(hang=True, child=True)) == "gateway_down"
     [call] = calls(fake)
     wait_until(lambda: not alive(call["pid"]), "the fake attach is stopped", timeout=10)
+    descendant_is_stopped(fake)
+
+
+def test_attach_stops_a_descendant_left_behind(settings, fake):
+    # The launcher exits, a descendant still holds stdout: the check reads, then stops it.
+    set_answers(fake.parent, answer(payload(ticket()), child=True))
+    assert gateway_cli.attach(settings).protocols[0] == PROTOCOL
+    descendant_is_stopped(fake)
+
+
+def test_attach_output_too_big_stops_at_once(settings, fake, monkeypatch):
+    monkeypatch.setattr(gateway_cli, "ATTACH_SECONDS", 15.0)
+    started = time.monotonic()
+    assert code_of(settings, fake, answer(flood=True, child=True)) == "gateway_incompatible"
+    assert time.monotonic() - started < 10
+    descendant_is_stopped(fake)
+
+
+def test_attach_runs_the_binary_by_its_absolute_path(tmp_path, fake, popen_spy, monkeypatch):
+    monkeypatch.chdir(fake.parent.parent)
+    relative = os.path.join(fake.parent.name, fake.name)
+    settings = chat_settings(tmp_path, hermes_bin=relative)
+    assert refused(settings).code == "gateway_down"  # the spy starts nothing
+    [(argv, _kwargs)] = popen_spy.calls
+    assert os.path.isabs(argv[0]) and os.path.samefile(argv[0], fake)
 
 
 @pytest.mark.parametrize(("stdout", "code"), [
@@ -190,12 +231,14 @@ def test_attach_unusable_output(settings, fake, stdout, code):
     assert code_of(settings, fake, answer(stdout)) == code
 
 
-LOCAL = ["ws://127.0.0.1:47011/api/ws", "ws://[::1]:1/api/ws", "ws://localhost:65535/api/ws"]
+LOCAL = ["ws://127.0.0.1:47011/api/ws", "ws://[::1]:1/api/ws", "ws://localhost:65535/api/ws",
+         "ws://LOCALHOST:47011/api/ws", "ws://127.0.0.1:047011/api/ws"]
 NOT_LOCAL = [
     "ws://0.0.0.0:47011/api/ws", "ws://192.168.1.2:47011/api/ws", "ws://example.org:47011/api/ws",
     "wss://127.0.0.1:47011/api/ws", "http://127.0.0.1:47011/api/ws", "ws://127.0.0.1:47011/ws",
     "ws://127.0.0.1:47011/api/ws?t=1", "ws://127.0.0.1:47011/api/ws?",
-    "ws://127.0.0.1:47011/api/ws#x", "ws://u@127.0.0.1:47011/api/ws",
+    "ws://127.0.0.1:47011/api/ws#x", "ws://127.0.0.1:47011/api/ws#",
+    "ws://u@127.0.0.1:47011/api/ws", "ws://u:p@127.0.0.1:47011/api/ws", "ws://[::1/api/ws",
     "ws://127.0.0.1/api/ws", "ws://127.0.0.1:0/api/ws", "ws://127.0.0.1:65536/api/ws",
     " ws://127.0.0.1:47011/api/ws", "ws://127.0.0.1:47011/api/\tws", "ws://127.0.0.1:47011/api/ws/",
     "ws://127.0.0.1:47011", 47011, None,
@@ -223,6 +266,14 @@ def test_attach_url_must_be_local(settings, fake, url):
         "number"])
 def test_attach_protocol_rules(settings, fake, changes):
     assert code_of(settings, fake, ready(ticket(), **changes)) == "gateway_incompatible"
+
+
+def test_attach_ticket_must_be_among_the_protocols(settings, fake):
+    value = ticket()
+    set_answers(fake.parent, ready(value, protocols=[PROTOCOL]))
+    error = refused(settings)
+    assert error.code == "gateway_incompatible"
+    assert not leaks(str(error) + repr(error), value)
 
 
 def test_attach_keeps_the_protocols_for_the_connection(settings, fake):
