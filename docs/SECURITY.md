@@ -103,6 +103,7 @@ Un changement d'assignation n'est contrôlé que s'il **change** quelque chose :
 - Déploiement/service permanent, modification de config critique (routing, gateways, backups),
 - Toute mutation touchant un autre nœud que le sien,
 - Toute bascule de modèle/provider payant.
+- **Passerelle Hermes du chat natif** (ADR-027, PR 3a) : Nexus ne la démarre ni ne la redémarre jamais (`hermes gateway attach --json` sans `--start` ni `--recover`) ; le processus `attach` part sans fenêtre et sans shell, avec un environnement filtré. Son **ticket** (usage unique, pleine autorisation interactive) ne vit qu'en mémoire, le temps d'une connexion : jamais écrit en base, dans un journal, une réponse de l'API ni le message d'une exception (une erreur ne porte qu'un code fixe et n'enchaîne aucune exception qui recopierait la sortie d'`attach`).
 
 Format d'une demande de validation : **quoi · pourquoi · conséquence · plan de retour**. Une validation vaut pour l'action décrite — pas pour la suivante.
 
