@@ -26,6 +26,7 @@ from nexus.chats import compose, queries, store
 AGENTS = sorted(actors.AGENTS)
 READS = ["/api/chats", "/api/chats/nx-chat-1", "/api/chats/nx-chat-1/messages",
          "/api/chats/search?q=pont", "/api/chat-channels", "/api/chats/messages/nx-chatmsg-1"]
+TASK = {"title": "Relancer", "objective": "Le correctif est fusionné"}
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ def agents_not_refused(client, app: FastAPI) -> list[str]:
 
 def test_every_chat_route_refuses_every_agent(client):
     new_thread(client)
-    assert len(chat_paths(client.app)) >= 9
+    assert len(chat_paths(client.app)) >= 10
     assert agents_not_refused(client, client.app) == []
 
 
@@ -93,6 +94,8 @@ def test_the_refusal_comes_before_validation_and_lookup(client):
         ("POST", "/api/chats/nx-chat-999999/messages", {"text": "a", "client_key": api_key()}),
         ("DELETE", "/api/chats/nx-chat-1", {}),
         ("DELETE", "/api/chats/nx-chat-999999", {"confirm": True}),
+        ("POST", "/api/chats/messages/nx-chatmsg-999999/tasks", TASK),
+        ("POST", "/api/chats/messages/nx-chatmsg-1/tasks", {"title": ""}),
     ]
     for method, url, body in posts:
         res = client.request(method, url, headers=helios, json=body)
@@ -102,7 +105,8 @@ def test_the_refusal_comes_before_validation_and_lookup(client):
 def test_a_malformed_body_is_refused_before_the_actor_without_echo(client):
     mark = marker()
     for method, url in [("POST", "/api/chats"), ("POST", "/api/chats/nx-chat-1/messages"),
-                        ("DELETE", "/api/chats/nx-chat-1")]:
+                        ("DELETE", "/api/chats/nx-chat-1"),
+                        ("POST", "/api/chats/messages/nx-chatmsg-1/tasks")]:
         res = client.request(method, url, headers={**client.headers_for("helios"),
                                                    "Content-Type": "application/json"},
                              content='{"text": "' + mark)
@@ -131,7 +135,8 @@ def test_an_agent_never_reaches_a_read_nor_a_write(client, monkeypatch):
         assert client.get(url, headers=codex).status_code == 403, url
     calls = [("POST", "/api/chats", {"agent": "helios"}),
              ("POST", f"/api/chats/{chat}/messages", {"text": secret(), "client_key": api_key()}),
-             ("DELETE", f"/api/chats/{chat}", {"confirm": True})]
+             ("DELETE", f"/api/chats/{chat}", {"confirm": True}),
+             ("POST", "/api/chats/messages/nx-chatmsg-1/tasks", TASK)]
     for method, url, body in calls:
         assert client.request(method, url, headers=codex, json=body).status_code == 403, url
 
@@ -171,6 +176,8 @@ def test_every_success_is_not_cached(client):
         res = client.get(url.replace("nx-chat-1", chat))
         assert res.status_code == 200, (url, res.text)
         assert res.headers["cache-control"] == "no-store", url
+    res = client.post(f"/api/chats/messages/{message}/tasks", json=TASK)
+    assert res.status_code == 201 and res.headers["cache-control"] == "no-store"
     other = new_thread(client)
     res = send(client, other, f"clé {secret()}")
     assert res.status_code == 409 and detail(res)["code"] == "redaction_confirm_required"

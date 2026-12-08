@@ -20,7 +20,8 @@ from nexus.chats.models import ChatThread
 from nexus.chats.schemas import ChatDeleteIn, ChatIn, ChatMessageIn, ChatMessageOut, ChatThreadOut
 from nexus.clock import now
 from nexus.config import Settings
-from nexus.conversations import retention
+from nexus.conversations import retention, to_task
+from nexus.tasks import api as tasks_api
 
 log = logging.getLogger("nexus.chats")
 
@@ -76,6 +77,22 @@ def _confirm_required(composed: compose.Composed) -> HTTPException:
         "message": "texte masqué : Helios recevra exactement ce texte ; confirme-le",
         "redacted_text": composed.masked, "redacted_sha256": composed.sha256,
     }, headers=http.NO_STORE)
+
+
+@router.post("/chats/messages/{chat_msg_ref}/tasks", status_code=201)
+def create_task_from_chat_message(chat_msg_ref: str, body: to_task.MessageTaskIn,
+                                  session: SessionDep, actor: ActorDep) -> tasks_api.TaskOut:
+    """A task born from a native message (N19): nothing of the message is copied (C12)."""
+    message_id = http.parse_chat_message_ref(chat_msg_ref)
+    if message_id is None:
+        raise http.message_not_found()
+    with http.db_errors("to_task"):
+        try:
+            task = to_task.create_from_chat_message(session, message_id, body, actor)
+            tasks_api.commit(session)
+        except to_task.MessageGone:
+            raise http.message_not_found() from None
+        return tasks_api.to_out(session, task)
 
 
 @router.post("/chats/{chat_ref}/messages", status_code=202)
