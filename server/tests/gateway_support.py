@@ -33,6 +33,8 @@ with (here / "calls.jsonl").open("a", encoding="utf-8") as log:
         "utf8": os.environ.get("PYTHONUTF8"), "io": os.environ.get("PYTHONIOENCODING"),
         "home": os.environ.get("HERMES_HOME"), "pid": os.getpid(),
     }) + "\n")
+if sys.argv[1:] != ["gateway", "attach", "--json"]:
+    sys.exit(2)  # nothing else is ever served, `--start` and `--recover` least of all
 answers = json.loads((here / "scenario.json").read_text(encoding="utf-8"))
 answer = answers[min(count, len(answers) - 1)]
 if answer.get("hold"):  # wait for the test to release it (bounded)

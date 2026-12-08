@@ -215,7 +215,8 @@ def channels(client) -> tuple[dict, str]:
     ({"chats": ChatSettings(), "hermes_bin": None}, (False, "disabled", "channel_off")),
     ({"chats": ChatSettings()}, (False, "disabled", "channel_off")),
     ({"hermes_bin": None}, (False, "disabled", "hermes_bin_missing")),
-    ({}, (True, "pending", None)),
+    # PR 3a: the switch and a binary that does not exist: checked, without any process.
+    ({}, (True, "unavailable", "hermes_bin_missing")),
 ], ids=["off", "binary-only", "switch-only", "on"])
 def test_the_channel_state_comes_from_the_settings_alone(tmp_path, changes, expected):
     settings = chat_settings(tmp_path, hermes_profile="profilzq", **changes)
@@ -223,6 +224,9 @@ def test_the_channel_state_comes_from_the_settings_alone(tmp_path, changes, expe
         channel, text = channels(client)
     assert (channel["enabled"], channel["state"], channel["code"]) == expected
     assert channel["channel"] == "hermes-gateway" and channel["agents"] == ["helios"]
-    assert channel["last_check_at"] is None and channel["source"] == "nexus.settings"
+    if channel["enabled"]:
+        assert channel["last_check_at"] is not None and channel["source"] == "hermes-gateway"
+    else:
+        assert channel["last_check_at"] is None and channel["source"] == "nexus.settings"
     for leak in ("pas-de-hermes", "ws://", "profilzq", "port", str(tmp_path).replace("\\", "/")):
         assert leak not in text.replace("\\\\", "/")

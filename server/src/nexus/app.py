@@ -28,6 +28,7 @@ from nexus.auth.deps import Authenticated
 from nexus.auth.tickets import TicketStore
 from nexus.chats import api as chats_api
 from nexus.chats import api_send as chats_api_send
+from nexus.chats import channel as chats_channel
 from nexus.chats import store as chats_store
 from nexus.clock import now
 from nexus.config import Settings
@@ -199,6 +200,7 @@ def create_app(
         HostCheckMiddleware, allowed_hosts=settings.allowed_hosts | settings.host_literals
     )
     app.state.settings = settings
+    app.state.chat_channel = chats_channel.ChannelProbe()  # `attach` at most once a minute (G12)
     # Empty by default: no executor is wired in this build (ADR-023, lot B), dispatching is a 409.
     app.state.adapters = AdapterRegistry()
     codex.register_configured(app.state.adapters, settings)
