@@ -17,9 +17,10 @@ from nexus.auth.deps import Authenticated
 from nexus.chats import api, compose, http, store
 from nexus.chats import settings as chat_settings
 from nexus.chats.models import ChatThread
-from nexus.chats.schemas import ChatIn, ChatMessageIn, ChatMessageOut, ChatThreadOut
+from nexus.chats.schemas import ChatDeleteIn, ChatIn, ChatMessageIn, ChatMessageOut, ChatThreadOut
 from nexus.clock import now
 from nexus.config import Settings
+from nexus.conversations import retention
 
 log = logging.getLogger("nexus.chats")
 
@@ -109,3 +110,25 @@ def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response:
     if not created:
         response.status_code = 200
     return api.message_out(message, now())
+
+
+@router.delete("/chats/{chat_ref}", status_code=204)
+def delete_chat(chat_ref: str, body: ChatDeleteIn, request: Request, session: SessionDep,
+                actor: ActorDep) -> None:
+    """Delete a thread and its messages for good (they survive in the existing backups until
+    their rotation). The WAL is checkpointed so the text leaves the disk; a busy checkpoint is
+    handed to the loop of the conversations (N18)."""
+    thread_id = http.parse_chat_ref(chat_ref)
+    if thread_id is None:
+        raise http.thread_not_found()
+    with http.db_errors("delete"):
+        try:
+            count = store.delete_thread(session, thread_id)
+        except store.ThreadGone:
+            raise http.thread_not_found() from None
+        except store.Refusal as refusal:
+            raise _refusal(refusal) from None
+    log.info("chat : discussion nx-chat-%d supprimée par %s (%d messages)", thread_id, actor,
+             count)
+    if not retention.checkpoint(request.app.state.settings.db_path):
+        request.app.state.conversations.request_checkpoint()

@@ -11,14 +11,14 @@ from chats_support import (
     marker,
     new_thread,
     raw,
+    scalar,
     secret,
-    seed_out,
     send,
 )
 from conftest import ActorClient, tailscale_json
 from fastapi import APIRouter, FastAPI
 
-from nexus import actors, secrets
+from nexus import actors, live, secrets
 from nexus.app import create_app
 from nexus.auth.deps import Authenticated
 from nexus.chats import compose, queries, store
@@ -60,7 +60,7 @@ def agents_not_refused(client, app: FastAPI) -> list[str]:
 
 def test_every_chat_route_refuses_every_agent(client):
     new_thread(client)
-    assert len(chat_paths(client.app)) >= 8
+    assert len(chat_paths(client.app)) >= 9
     assert agents_not_refused(client, client.app) == []
 
 
@@ -91,6 +91,8 @@ def test_the_refusal_comes_before_validation_and_lookup(client):
         ("POST", "/api/chats/nx-chat-1/messages", {"text": "a" * 8001, "client_key": api_key()}),
         ("POST", "/api/chats/nx-chat-1/messages", {"text": "a", "client_key": "x", "y": 1}),
         ("POST", "/api/chats/nx-chat-999999/messages", {"text": "a", "client_key": api_key()}),
+        ("DELETE", "/api/chats/nx-chat-1", {}),
+        ("DELETE", "/api/chats/nx-chat-999999", {"confirm": True}),
     ]
     for method, url, body in posts:
         res = client.request(method, url, headers=helios, json=body)
@@ -99,7 +101,8 @@ def test_the_refusal_comes_before_validation_and_lookup(client):
 
 def test_a_malformed_body_is_refused_before_the_actor_without_echo(client):
     mark = marker()
-    for method, url in [("POST", "/api/chats"), ("POST", "/api/chats/nx-chat-1/messages")]:
+    for method, url in [("POST", "/api/chats"), ("POST", "/api/chats/nx-chat-1/messages"),
+                        ("DELETE", "/api/chats/nx-chat-1")]:
         res = client.request(method, url, headers={**client.headers_for("helios"),
                                                    "Content-Type": "application/json"},
                              content='{"text": "' + mark)
@@ -110,7 +113,7 @@ def test_a_malformed_body_is_refused_before_the_actor_without_echo(client):
 
 def test_an_agent_never_reaches_a_read_nor_a_write(client, monkeypatch):
     chat = new_thread(client)
-    seed_out(client, chat, "queued")
+    send(client, chat)
 
     codex = client.headers_for("codex")  # issued before: issuing a token masks its label
 
@@ -127,7 +130,8 @@ def test_an_agent_never_reaches_a_read_nor_a_write(client, monkeypatch):
     for url in READS:
         assert client.get(url, headers=codex).status_code == 403, url
     calls = [("POST", "/api/chats", {"agent": "helios"}),
-             ("POST", f"/api/chats/{chat}/messages", {"text": secret(), "client_key": api_key()})]
+             ("POST", f"/api/chats/{chat}/messages", {"text": secret(), "client_key": api_key()}),
+             ("DELETE", f"/api/chats/{chat}", {"confirm": True})]
     for method, url, body in calls:
         assert client.request(method, url, headers=codex, json=body).status_code == 403, url
 
@@ -167,6 +171,24 @@ def test_every_success_is_not_cached(client):
         res = client.get(url.replace("nx-chat-1", chat))
         assert res.status_code == 200, (url, res.text)
         assert res.headers["cache-control"] == "no-store", url
-    res = send(client, new_thread(client), f"clé {secret()}")
+    other = new_thread(client)
+    res = send(client, other, f"clé {secret()}")
     assert res.status_code == 409 and detail(res)["code"] == "redaction_confirm_required"
     assert res.headers["cache-control"] == "no-store"
+    res = client.request("DELETE", f"/api/chats/{chat}", json={"confirm": True})
+    assert res.status_code == 204 and res.headers["cache-control"] == "no-store"
+    assert res.content == b""
+
+
+def test_nothing_reaches_the_websocket_nor_the_event_log(client):
+    with client.app.state.sessionmaker() as session:
+        cursor = live.current_cursor(session)
+    events = scalar(client, "SELECT count(*) FROM events")
+    chat = new_thread(client)
+    assert send(client, chat, "rien en direct").status_code == 202
+    res = client.request("DELETE", f"/api/chats/{chat}", json={"confirm": True})
+    assert res.status_code == 204
+    with client.app.state.sessionmaker() as session:
+        changes, _ = live.changes_since(session, cursor)
+    assert changes == []
+    assert scalar(client, "SELECT count(*) FROM events") == events

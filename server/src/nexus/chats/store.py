@@ -19,7 +19,7 @@ import math
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from nexus.chats import queries
@@ -173,3 +173,28 @@ def enqueue(session: Session, thread_id: int, actor: str, composed: Composed,
                     .execution_options(synchronize_session=False))
     session.commit()
     return message, True
+
+
+def _rebuild(session: Session) -> None:
+    session.execute(_REBUILD)
+
+
+def delete_thread(session: Session, thread_id: int) -> int:
+    """Delete the thread and its messages in one transaction, unless a message is being sent or
+    awaits its answer (N18); returns how many messages went with it. The `DELETE` is the first
+    write (one statement, so the condition and the deletion cannot be separated), the FTS
+    rebuild belongs to the same transaction: a failed rebuild cancels the whole deletion."""
+    try:
+        row = session.execute(_DELETE, {"id": thread_id}).first()
+        if row is None:
+            session.rollback()
+            if queries.get_thread(session, thread_id) is None:
+                raise ThreadGone
+            raise Refusal(409, "reply_pending",
+                          "discussion : un message est en cours d'envoi ; supprime-la ensuite")
+        _rebuild(session)
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return int(row[0])
