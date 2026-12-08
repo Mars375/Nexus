@@ -120,8 +120,9 @@ def test_instants_are_compared_as_instants_across_the_dst_change(client, monkeyp
 
 
 def test_retry_after_counts_elapsed_time_across_the_dst_change(client, monkeypatch):
-    # The oldest send of the window is 30 minutes old in elapsed time: 1800 s, not 5400.
-    now = paris(2026, 10, 25, 2, 45)  # 00:45Z, the first 02:45
+    # The oldest send is 02:40+02:00 (00:40Z), 30 minutes before 02:10+01:00 (01:10Z) in
+    # elapsed time: 1800 s in UTC, 5400 s in wall-clock time.
+    now = paris(2026, 10, 25, 2, 10, fold=1)
     seed_sends(client, [30 * 60.0] * 30, at=now)
     frozen(monkeypatch, now)
     res = send(client, new_thread(client))

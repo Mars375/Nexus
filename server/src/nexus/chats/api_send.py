@@ -115,7 +115,16 @@ def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response:
                 raise http.refused(409, "profile_changed",
                                    "profil Hermes changé depuis le début de cette discussion : "
                                    "ouvre une nouvelle discussion")
-            store.check_turn(session, thread.id)
+            try:
+                store.check_turn(session, thread.id)
+            except store.Refusal:
+                # The same send may have committed between the replay read and these reads:
+                # an identical replay gets the original back, even under concurrency.
+                found = store.replay(session, thread.id, body.client_key, composed.masked)
+                if found is None:
+                    raise
+                response.status_code = 200
+                return api.message_out(found, now())
             if compose.confirmation_needed(composed, body.confirm_redacted_sha256):
                 raise _confirm_required(composed)
             message, created = store.enqueue(session, thread.id, actor, composed,

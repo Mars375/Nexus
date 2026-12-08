@@ -144,3 +144,25 @@ def test_a_busy_database_is_a_503(client, monkeypatch, caplog):
                            "message": "discussions : base occupée, réessaie dans un instant"}
     lines = [r.getMessage() for r in caplog.records if r.name == "nexus.chats"]
     assert lines == ["chats api : send (db_busy, OperationalError)"]
+
+
+def test_a_replay_that_wins_between_the_two_reads_is_a_200(client, monkeypatch):
+    # B reads no message for its key, then A's identical send commits before B's turn checks:
+    # B gets A's message back (200), not 409 reply_pending.
+    chat, key = new_thread(client), api_key()
+    client.token_for("loic")
+    real = store.replay
+    calls = []
+
+    def late(session, *args):
+        calls.append(1)
+        if len(calls) == 1:  # B's first read, made before A committed
+            return None
+        return real(session, *args)
+
+    first = send(client, chat, "pont", key=key)
+    monkeypatch.setattr(store, "replay", late)
+    second = send(client, chat, "pont", key=key)
+    assert (first.status_code, second.status_code) == (202, 200)
+    assert second.json()["id"] == first.json()["id"]
+    assert outgoing(client) == 1
