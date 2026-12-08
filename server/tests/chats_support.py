@@ -3,6 +3,7 @@
 The fake `hermes` of the channel will join this module with PR 3.
 """
 
+import random
 import sqlite3
 import uuid
 
@@ -111,3 +112,107 @@ def names(path, kind: str, pattern: str) -> set[str]:
 def version(path) -> str:
     with sqlite3.connect(path) as conn:
         return conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+
+
+# --- Helpers of the API tests (plan lot 2 PR 2) -------------------------------------------------
+
+
+def chat_settings(tmp_path, **changes):
+    """The channel on: the switch and a Hermes binary that does not exist (M13), so no adapter
+    is registered and nothing can be launched."""
+    from nexus.chats.settings import ChatSettings
+    from nexus.config import Settings
+
+    changes.setdefault("chats", ChatSettings(hermes_gateway=True))
+    changes.setdefault("hermes_bin", str(tmp_path / "pas-de-hermes"))
+    return Settings(data_dir=tmp_path / "data", **changes)
+
+
+def api_key() -> str:
+    """A `client_key` for the API: a UUID with dashes, which the masking never changes (N5)."""
+    return str(uuid.uuid4())
+
+
+def marker() -> str:
+    return "zq" + uuid.uuid4().hex[:10]
+
+
+def secret() -> str:
+    return "ghp_" + "A" * 36
+
+
+def detail(res) -> dict:
+    return res.json()["detail"]
+
+
+def forbid_processes(monkeypatch) -> None:
+    """No test of the chat may start a process (no Hermes before PR 3)."""
+    import subprocess
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("un processus a été lancé")
+
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+
+
+def new_thread(client, **body) -> str:
+    res = client.post("/api/chats", json={"agent": "helios"} | body)
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def thread_id(ref: str) -> int:
+    return int(ref.removeprefix("nx-chat-"))
+
+
+def send(client, chat_ref: str, text: str = "bonjour", *, key: str | None = None,
+         confirm: str | None = None, **kwargs):
+    body = {"text": text, "client_key": key or api_key()}
+    if confirm is not None:
+        body["confirm_redacted_sha256"] = confirm
+    return client.post(f"/api/chats/{chat_ref}/messages", json=body, **kwargs)
+
+
+def raw(client, sql: str, **params):
+    """A write the API never makes (a state the tests need), in its own transaction."""
+    from sqlalchemy import text
+
+    with client.app.state.sessionmaker.begin() as session:
+        return session.execute(text(sql), params)
+
+
+def scalar(client, sql: str, **params):
+    from sqlalchemy import text
+
+    with client.app.state.sessionmaker() as session:
+        return session.execute(text(sql), params).scalar()
+
+
+def seed_out(client, chat_ref: str, state: str, *, body: str = "semé", code: str | None = None,
+             at=None, created_at=None, direction: str = "out", **extra) -> int:
+    """A message in any state, written by the ORM (instants stored in UTC, checklist §7)."""
+    from nexus.chats.models import ChatMessage
+    from nexus.clock import now
+
+    stamp = at or now()
+    outgoing = direction == "out"
+    message = ChatMessage(
+        thread_id=thread_id(chat_ref), direction=direction,
+        author="loic" if outgoing else "helios", at=stamp, body=body, redacted=False,
+        truncated=False, state=state if outgoing else "received", state_code=code,
+        client_key=api_key() if outgoing else None, created_at=created_at or stamp, **extra)
+    with client.app.state.sessionmaker.begin() as session:
+        session.add(message)
+        session.flush()
+        return message.id
+
+
+def db_bytes(settings) -> bytes:
+    """`nexus.db` and its `-wal`, read as raw files."""
+    data = settings.db_path.read_bytes()
+    wal = settings.db_path.with_name(settings.db_path.name + "-wal")
+    return data + (wal.read_bytes() if wal.exists() else b"")
+
+
+# A key the masking changes (drawn from a fixed seed: `redact` flags most, not all, random hex).
+HEX_KEY = f"{random.Random(230).getrandbits(128):032x}"

@@ -30,7 +30,14 @@ class Conversations:
         self.settings = settings
         self.state = ProcessState()
         self.stopping = threading.Event()
+        # Raised by a deletion of the native chat whose own checkpoint was busy (plan lot 2 PR 2,
+        # N18); consumed by the next pass right before its checkpoint step, under its lock. The
+        # route never writes `state.checkpoint_pending`: a pass in progress would overwrite it.
+        self.checkpoint_requested = threading.Event()
         self._lock = threading.Lock()
+
+    def request_checkpoint(self) -> None:
+        self.checkpoint_requested.set()
 
     @property
     def disabled(self) -> frozenset[str]:
@@ -85,6 +92,10 @@ class Conversations:
         if state.rebuild_pending and not self.stopping.is_set():
             rebuilt = retention.rebuild(self.factory, state)
         checkpointed = None
+        if self.checkpoint_requested.is_set():
+            # Cleared first: a request raised after this line waits for the next pass.
+            self.checkpoint_requested.clear()
+            state.checkpoint_pending = True
         if state.checkpoint_pending and not self.stopping.is_set():
             checkpointed = retention.checkpoint(settings.db_path)
             state.checkpoint_pending = not checkpointed

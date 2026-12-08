@@ -26,6 +26,9 @@ from nexus.approvals.service import ApprovalNotFound
 from nexus.auth import tokens
 from nexus.auth.deps import Authenticated
 from nexus.auth.tickets import TicketStore
+from nexus.chats import api as chats_api
+from nexus.chats import api_send as chats_api_send
+from nexus.chats import store as chats_store
 from nexus.clock import now
 from nexus.config import Settings
 from nexus.conversations import api as conversations_api
@@ -139,6 +142,8 @@ def create_app(
         tasks: list[asyncio.Task] = []
         try:
             supervisor.mark_lost(app.state.sessionmaker)
+            # Chat messages still queued never left: failed, before the first request (N20).
+            chats_store.mark_restart(app.state.sessionmaker)
             tasks = [
                 asyncio.create_task(backup_loop()),
                 asyncio.create_task(nodes_loop(app, first_read)),
@@ -207,6 +212,9 @@ def create_app(
     app.include_router(now_view.router)
     # Humans only (ADR-025 D11): the router refuses an agent before any read.
     app.include_router(conversations_api.router)
+    # The native chat (ADR-027): humans only too; reads, then writes (fixed paths first).
+    app.include_router(chats_api.router)
+    app.include_router(chats_api_send.router)
     # WebSocket: single-use ticket (#57); POST /api/ws-ticket itself requires a token.
     app.include_router(live.router)
 
