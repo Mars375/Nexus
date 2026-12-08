@@ -147,22 +147,31 @@ def test_a_busy_database_is_a_503(client, monkeypatch, caplog):
 
 
 def test_a_replay_that_wins_between_the_two_reads_is_a_200(client, monkeypatch):
-    # B reads no message for its key, then A's identical send commits before B's turn checks:
-    # B gets A's message back (200), not 409 reply_pending.
+    # B's replay read finds nothing; A's identical send commits right after it, before B's turn
+    # checks: B gets A's message back (200), not 409 reply_pending.
+    from nexus.chats.models import ChatMessage
+    from nexus.clock import now
+
     chat, key = new_thread(client), api_key()
     client.token_for("loic")
     real = store.replay
-    calls = []
+    won: list[int] = []
 
-    def late(session, *args):
-        calls.append(1)
-        if len(calls) == 1:  # B's first read, made before A committed
-            return None
-        return real(session, *args)
+    def a_commits_after_b_reads(session, thread, client_key, masked):
+        found = real(session, thread, client_key, masked)
+        if found is None and not won:  # B's first read, then A commits the same send
+            at = now()
+            with client.app.state.sessionmaker.begin() as other:
+                message = ChatMessage(thread_id=thread, direction="out", author="loic", at=at,
+                                      body=masked, redacted=False, truncated=False,
+                                      state="queued", client_key=client_key, created_at=at)
+                other.add(message)
+                other.flush()
+                won.append(message.id)
+        return found
 
-    first = send(client, chat, "pont", key=key)
-    monkeypatch.setattr(store, "replay", late)
-    second = send(client, chat, "pont", key=key)
-    assert (first.status_code, second.status_code) == (202, 200)
-    assert second.json()["id"] == first.json()["id"]
+    monkeypatch.setattr(store, "replay", a_commits_after_b_reads)
+    res = send(client, chat, "pont", key=key)
+    assert res.status_code == 200
+    assert res.json()["id"] == f"nx-chatmsg-{won[0]}"
     assert outgoing(client) == 1
