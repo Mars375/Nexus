@@ -1,7 +1,7 @@
 """At most 30 sends an hour for the whole of Nexus (plan lot 2 PR 2, N10; cases 33 to 35). The
 clock of `chats.store` is replaced; seeds go through the ORM (instants stored in UTC)."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from chats_support import (
@@ -17,6 +17,7 @@ from chats_support import (
 )
 
 from nexus.chats import store
+from nexus.clock import TZ
 
 NOW = datetime.fromisoformat("2026-12-08T10:00:00+01:00")
 SETTLED = [("answered", None), ("failed", None), ("failed", "restart_not_sent")]
@@ -41,7 +42,7 @@ def seed_sends(client, ages: list[float], *, direction: str = "out", at: datetim
     chat = new_thread(client)
     for i, age in enumerate(ages):
         state, code = SETTLED[i % len(SETTLED)]
-        stamp = at - timedelta(seconds=age)
+        stamp = (at.astimezone(UTC) - timedelta(seconds=age)).astimezone(TZ)  # elapsed time
         seed_out(client, chat, state if direction == "out" else "received", code=code,
                  at=stamp, created_at=stamp, direction=direction)
     return chat
@@ -101,16 +102,31 @@ def test_retry_after_is_when_the_oldest_send_leaves_the_window(client, monkeypat
                                       "réessaie plus tard"}
 
 
-def test_instants_are_compared_as_instants_across_the_dst_change(client, monkeypatch):
-    # 02:10+01:00 is 01:10Z; 02:20+02:00 (00:20Z) is 50 minutes before, 02:05+02:00 (00:05Z) 65.
-    now = datetime.fromisoformat("2026-10-25T02:10:00+01:00")
-    inside = datetime.fromisoformat("2026-10-25T02:20:00+02:00")
-    outside = datetime.fromisoformat("2026-10-25T02:05:00+02:00")
-    seed_sends(client, [(now - inside).total_seconds()] * 29
-               + [(now - outside).total_seconds()] * 5, at=now)
+def paris(*args: int, fold: int = 0) -> datetime:
+    """A wall-clock time in the zone of `nexus.clock.now`, as the route really receives it."""
+    return datetime(*args, tzinfo=TZ, fold=fold)
+
+
+@pytest.mark.parametrize("now", [
+    paris(2026, 10, 25, 2, 10, fold=1),  # autumn: 01:10Z, the second 02:10
+    paris(2026, 3, 29, 3, 15),  # spring: 01:15Z, 02:15 does not exist
+], ids=["fall-back", "spring-forward"])
+def test_instants_are_compared_as_instants_across_the_dst_change(client, monkeypatch, now):
+    # 29 sends 50 minutes before and 5 sends 65 minutes before, in elapsed time.
+    seed_sends(client, [50 * 60.0] * 29 + [65 * 60.0] * 5, at=now)
     frozen(monkeypatch, now)
     assert send(client, new_thread(client)).status_code == 202
     assert send(client, new_thread(client)).status_code == 429
+
+
+def test_retry_after_counts_elapsed_time_across_the_dst_change(client, monkeypatch):
+    # The oldest send of the window is 30 minutes old in elapsed time: 1800 s, not 5400.
+    now = paris(2026, 10, 25, 2, 45)  # 00:45Z, the first 02:45
+    seed_sends(client, [30 * 60.0] * 30, at=now)
+    frozen(monkeypatch, now)
+    res = send(client, new_thread(client))
+    assert res.status_code == 429
+    assert res.headers["retry-after"] == "1800"
 
 
 def test_an_instant_without_microseconds_is_compared_by_instant(client, monkeypatch):

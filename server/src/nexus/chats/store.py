@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -82,7 +82,8 @@ def _client_key_reused() -> Refusal:
 
 def _rate_limited(oldest: datetime | None, at: datetime) -> Refusal:
     # Seconds until the oldest send of the window leaves it; at least one, whole seconds.
-    left = 1 if oldest is None else math.ceil((oldest + RATE_WINDOW - at).total_seconds())
+    left = 1 if oldest is None else math.ceil(  # elapsed time: UTC, never wall-clock time
+        (oldest.astimezone(UTC) + RATE_WINDOW - at.astimezone(UTC)).total_seconds())
     return Refusal(429, "chat_rate_limited",
                    f"discussions : {RATE_MAX} envois par heure au plus ; réessaie plus tard",
                    {"Retry-After": str(max(1, left))})
@@ -118,7 +119,7 @@ def _holder_refusal(holder: ChatMessage | None) -> Refusal:
 
 
 def _check_rate(session: Session, at: datetime, allowed: int) -> None:
-    count, oldest = queries.sent_since(session, at - RATE_WINDOW)
+    count, oldest = queries.sent_since(session, at.astimezone(UTC) - RATE_WINDOW)
     if count > allowed:
         raise _rate_limited(oldest, at)
 
