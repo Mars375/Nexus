@@ -67,7 +67,7 @@ L'unité de travail durable. Vit dans **`nexus.db`** (ADR-012).
 | `priority` | — | `low`, `normal`, `high`, `critical` |
 | `operation_role` | — | `main` ou `auxiliary` (politique une op principale) |
 | `origin` | — | d'où vient la tâche (message, mail, décision…) |
-| `origin_message_ref` | — | tâche née d'un message indexé (ADR-025 D12, migration `0011`) : la référence **stable** du message à sa source (`claude-session:<session>/<uuid>`, `codex-session:<session>/<ordinal>`, `hermes-session:<session>/<id>`, §2.8), posée une fois par `POST /api/conversations/messages/{nx-msg-n}/tasks`, jamais modifiable (absente de `TaskCreate`, `TaskUpdate` et `UPDATABLE`) ; `origin` reçoit la même valeur à la création, mais reste modifiable |
+| `origin_message_ref` | — | tâche née d'un message indexé (ADR-025 D12, migration `0011`) : la référence **stable** du message à sa source (`claude-session:<session>/<uuid>`, `codex-session:<session>/<ordinal>`, `hermes-session:<session>/<id>`, §2.8), ou `nx-chatmsg-<n>` pour un message natif (lot 2, `POST /api/chats/messages/{nx-chatmsg-n}/tasks`), posée une fois par `POST /api/conversations/messages/{nx-msg-n}/tasks` ou sa variante native, jamais modifiable (absente de `TaskCreate`, `TaskUpdate` et `UPDATABLE`) ; `origin` reçoit la même valeur à la création, mais reste modifiable |
 | `origin_message` | — | `nx-msg-<n>` tant que le message est dans l'index (colonne `origin_message_id`, clé étrangère `ON DELETE SET NULL`), sinon nul ; jamais relié de nouveau après une purge, même si le message est relu ; les copies de sauvegarde le mettent à nul |
 | `follows` | — | « suite de nx-task-N » (colonne `follows_id`, ADR-022) : la tâche qui corrige une tâche `done`, jamais une autre ; facultatif, posé à la création ou par `PATCH` tant que la tâche n'est pas close ; ce n'est pas une dépendance (aucun blocage) |
 
@@ -141,7 +141,7 @@ Fait structuré publié par un acteur (voir [EVENT-PROTOCOL.md](EVENT-PROTOCOL.m
 
 ### 2.8 Message — native ou externe
 
-**Message natif** (ADR-027, table `chat_messages`, migration `0012`). Référence `nx-chatmsg-<n>`, **stable** (vérité, `AUTOINCREMENT`, jamais réattribuée), à l'inverse de la poignée `nx-msg-<n>` de l'index : une tâche pourra naître d'un message natif à partir de la PR 2 du lot 2 et la garder dans `origin_message_ref` (sans clé étrangère). La suppression d'une discussion emporte ses messages (`ON DELETE CASCADE`).
+**Message natif** (ADR-027, table `chat_messages`, migration `0012`). Référence `nx-chatmsg-<n>`, **stable** (vérité, `AUTOINCREMENT`, jamais réattribuée), à l'inverse de la poignée `nx-msg-<n>` de l'index : une tâche née d'un message natif (`POST /api/chats/messages/{nx-chatmsg-n}/tasks`, PR 2 du lot 2) porte `origin = origin_message_ref = nx-chatmsg-<n>` (sans clé étrangère) et garde `origin_message_id` nul (il ne vise que l'index du lot 1) ; tout message est admis, quels que soient sa direction et son état. La suppression d'une discussion emporte ses messages (`ON DELETE CASCADE`).
 
 | Champ | Notes |
 |---|---|

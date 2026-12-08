@@ -328,6 +328,18 @@ Toutes les routes : jeton exigé (ADR-020), `human_only` d'abord (§5.2), `Cache
 | `GET /api/chats/search?q=&limit=` | mêmes règles de `q` et d'extrait que le lot 1 (code partagé `conversations/search.py`, importé, pas recopié) ; déclarée **avant** `/{nx-chat-n}`, sinon FastAPI lit `search` comme une référence |
 | `GET /api/chat-channels` | par canal : `enabled`, `state` (`disabled`, `pending`, `ok`, `unavailable`, `outdated`, `incompatible`), `code`, `last_check_at` ; **ni URL, ni port, ni ticket, ni profil home** |
 
+Précisions de la PR 2 (plan `2026-12-07-conversations-lot2-pr2.md`, N3 à N18) :
+
+- **Ordre des refus de l'envoi** (N3) : 403 `human_only` (seul un JSON mal formé le précède, 422 `json_invalid`) ; 422 de forme ; 404 ; 422 `text_empty`, `text_invalid`, `text_too_long` sur le texte brut ; 422 `secret_in_client_key` ; masquage puis `text_too_long` et `text_empty` sur le texte masqué ; rejeu (200, ou 409 `client_key_reused`) ; 409 `channel_disabled` ; 409 `profile_changed` ; 409 `reply_pending` ou `turn_unsettled` ; 409 `chat_capacity` ; 429 `chat_rate_limited` ; 409 `redaction_confirm_required` ; puis la transaction, qui refait les trois refus d'état sous le verrou d'écriture, après l'`INSERT` (N9) → 202.
+- **Texte** (N4) : jamais retaillé ni réécrit ; vide = blancs seuls ; caractère de contrôle C0 (hors tabulation, saut de ligne, retour chariot) ou DEL → `text_invalid` ; longueur en points de code ; un texte que le masquage réduit à des marques et des blancs → `text_empty`.
+- **`client_key`** (N5) : `[A-Za-z0-9_-]{8,64}`, unique par discussion ; refusée (422 `secret_in_client_key`) si le masquage la change, d'où un UUID **avec tirets** côté interface.
+- **Rejeu** (N6) : contrôlé après le masquage et avant tout refus d'état ; même clé et même corps masqué → 200 avec le message tel qu'il est maintenant, sans empreinte exigée, même canal éteint ; autre corps → 409 `client_key_reused`.
+- **Confirmation** (N7) : toute empreinte fournie doit égaler celle du texte masqué recalculé, même quand le masquage ne change rien.
+- **Débit** (N10) : toute ligne sortante créée dans l'heure glissante (stricte), quel que soit son état, toutes discussions confondues ; `Retry-After` = secondes entières jusqu'à la sortie de la plus ancienne, au moins 1.
+- **`GET /api/chat-channels` sans `attach`** (N14) : `disabled` (`channel_off` ou `hermes_bin_missing`) ou `pending`, `source: "nexus.settings"` ; la PR 3 ajoute la vérification et les autres états.
+- **`DELETE`** (N18) : 204, puis 404 ; un `queued` ou un `unknown` n'empêche pas la suppression.
+- **`current_outgoing`** (N13) : le détail d'une discussion porte le message sortant en cours, sinon le dernier sortant, et `pending_actions` filtrés par les routes de gestes existantes (aucune en PR 2).
+
 ### 7.2 Gestes sur un message sortant (§4.5 à §4.7)
 
 | Route | Admis depuis | Effet |
@@ -465,6 +477,38 @@ Précisions du plan `docs/superpowers/plans/2026-12-07-conversations-lot2-pr1.md
 - **M12** : `chats/settings.py` autonome ; `NEXUS_CHAT_HERMES_GATEWAY` (0 ou 1, sinon refus de démarrer) et `NEXUS_CHAT_REPLY_MAX_MINUTES` (1 à 240, 30 par défaut).
 - **M13** : canal allumé = interrupteur **et** `NEXUS_HERMES_BIN` ; l'interrupteur seul laisse le canal éteint sans refuser le démarrage.
 - **M14** : descente destructive, comme `0008`.
+
+### Plan de la PR 2 (2026-12-07)
+
+Précisions du plan `docs/superpowers/plans/2026-12-07-conversations-lot2-pr2.md`, **choisies par l'agent sous la délégation totale de Loïc du 2026-11-25** (ADR-024), confirmées par le fil principal le 2026-12-08 :
+
+- **N1** : deux routeurs (lecture, écriture) aux mêmes dépendances ; modules `http`, `schemas`, `compose`, `states`, `queries`, `store`.
+- **N2** : `permissions.check_chats`, 403 `human_only` en dépendance de routeur.
+- **N3** : ordre canonique des refus de l'envoi (§7.1).
+- **N4** : texte jamais retaillé ; contrôles refusés ; 8 000 points de code avant et après masquage ; secret seul = `text_empty` ; empreinte SHA-256 jamais journalisée.
+- **N5** : `client_key` refusée (422) si le masquage la change ; UUID avec tirets côté interface.
+- **N6** : rejeu avant tout refus d'état.
+- **N7** : toute empreinte fournie doit être juste.
+- **N8** : refus d'état avant la confirmation, refaits sous le verrou.
+- **N9** : « écrire d'abord, compter ensuite » ; relecture après une `IntegrityError`.
+- **N10** : ce qui compte dans les 30 envois par heure, et `Retry-After`.
+- **N11** : `profile_changed` comparé, jamais écrit par la route.
+- **N12** : canal lu à chaque requête ; lectures, suppression et tâche marchent canal éteint.
+- **N13** : table des gestes, rien de servi avant leurs routes ; `current_outgoing`.
+- **N14** : `chat-channels` sans `attach`.
+- **N15** : `POST /api/chats` sans clé d'idempotence ; titre masqué, jamais envoyé.
+- **N16** : pagination du lot 1 extraite (`ordered_page`) et partagée.
+- **N17** : recherche propre à `chat_fts`, règles de `q` du lot 1.
+- **N18** : suppression en une transaction avec `rebuild`, point de contrôle confié à la boucle s'il est occupé.
+- **N19** : tâche née d'un message natif, message relu après l'écriture de la tâche.
+- **N20** : balayage `queued` → `failed` `restart_not_sent` au démarrage.
+- **N21** : 503 `index_busy` / 500 `index_error` à mots fixes.
+- **N22** : `source = nexus.db`, colonnes de Hermes et clé jamais servies.
+- **N23** : journaux sans texte, titre, empreinte ni clé.
+- **N24** : paramètres de chemin `{chat_ref}` et `{chat_msg_ref}`.
+- **N25** : ni WebSocket ni journal d'événements.
+
+Corrections du cadrage relevées par ce plan (son §9) : la capacité devient exacte à la route (N9) mais reste tenue par le travailleur en PR 3 ; canal allumé sans travailleur, quatre messages `queued` bloquent tout envoi jusqu'au redémarrage ; `hermes_profile` n'est écrit que par le travailleur (N11) ; `chat-channels` porte `source: "nexus.settings"` (N14) ; `redact` ne masque pas toujours `uuid4().hex` (environ 82 % des tirages), ce qui ne change pas la règle (une clé est refusée si et seulement si le masquage la change).
 
 ## 13. Questions qui reviennent à Loïc
 
