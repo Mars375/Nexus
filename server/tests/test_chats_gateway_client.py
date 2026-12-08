@@ -312,6 +312,8 @@ MALFORMED = {
     "deep": "[" * 200_000 + "]" * 200_000,
     "both": '{"jsonrpc": "2.0", "id": 1, "result": 1, "error": {}}',
     "neither": '{"jsonrpc": "2.0", "id": 1}',
+    "no version": '{"id": 1, "result": {}}',
+    "wrong version": '{"jsonrpc": "1.0", "id": 1, "result": {}}',
     "too big": frame(1, result="x" * gateway_client.FRAME_MAX),
 }
 
@@ -498,3 +500,19 @@ def test_ticket_and_frames_never_reach_the_logs(caplog, monkeypatch):
     # them empty is the level, whatever the root's.
     assert not log.isEnabledFor(logging.CRITICAL)
     assert any(type(h) is logging.NullHandler for h in log.handlers)
+
+
+@pytest.mark.parametrize(("rcvd", "sent", "rcvd_then_sent", "expected"), [
+    (None, 1009, None, "gateway_protocol"),  # we closed on a frame too big, no answer
+    (1000, 1009, False, "gateway_protocol"),  # we closed first, the peer answered
+    (1009, 1009, True, "gateway_down"),  # the peer closed with 1009, we only echoed it
+    (1000, 1000, True, "gateway_down"),
+    (None, None, None, "gateway_down"),  # the connection dropped
+])
+def test_a_close_is_ours_only_when_we_sent_it_first(rcvd, sent, rcvd_then_sent, expected):
+    from websockets.exceptions import ConnectionClosed
+    from websockets.frames import Close
+
+    closed = ConnectionClosed(Close(rcvd, "") if rcvd else None,
+                              Close(sent, "") if sent else None, rcvd_then_sent)
+    assert gateway_client._closed_code(closed) == expected

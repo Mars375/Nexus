@@ -205,7 +205,7 @@ def _decode(raw: object) -> dict | None:
 
 
 def _answer(message: dict) -> tuple[str, object] | None:
-    if ("result" in message) == ("error" in message):
+    if message.get("jsonrpc") != "2.0" or ("result" in message) == ("error" in message):
         return None
     if "result" in message:
         return "result", message["result"]
@@ -219,5 +219,5 @@ def _closed_code(closed: ConnectionClosed) -> str:
     """`gateway_protocol` when we closed on a broken frame (too big, not UTF-8), otherwise
     `gateway_down` (the peer left, the keepalive failed)."""
     sent = closed.sent
-    return "gateway_protocol" if sent is not None and sent.code in PROTOCOL_CLOSES else (
-        "gateway_down")
+    ours = sent is not None and closed.rcvd_then_sent is not True  # not an echo of the peer's
+    return "gateway_protocol" if ours and sent.code in PROTOCOL_CLOSES else "gateway_down"
