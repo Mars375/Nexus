@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from nexus.chats import queries
 from nexus.chats.compose import Composed
@@ -198,3 +198,19 @@ def delete_thread(session: Session, thread_id: int) -> int:
         session.rollback()
         raise
     return int(row[0])
+
+
+def mark_restart(factory: sessionmaker[Session]) -> int:
+    """At startup, every outgoing `queued` message becomes `failed` `restart_not_sent`: nothing
+    left (N20). The other states belong to the worker of PR 3."""
+    with factory.begin() as session:
+        result = session.execute(
+            update(ChatMessage)
+            .where(ChatMessage.direction == "out", ChatMessage.state == "queued")
+            .values(state="failed", state_code="restart_not_sent", settled_at=now())
+            .execution_options(synchronize_session=False))
+        count = result.rowcount or 0
+    if count:
+        log.info("chat : messages en file non envoyés au démarrage, passés failed "
+                 "(restart_not_sent) : %d", count)
+    return count
