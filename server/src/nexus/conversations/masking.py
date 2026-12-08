@@ -126,6 +126,16 @@ def mask_field(text: object, limit: int) -> str | None:
     return cut(masked, limit)[0] or None
 
 
+def mask_text(text: str, limit: int = BODY_MAX) -> tuple[str, bool, bool] | None:
+    """A received text masked then cut to `limit`: `(body, redacted, truncated)`, or None when
+    nothing is left (a reply of Helios in the native chat, plan lot 2 PR 3, G16)."""
+    masked, redacted = _mask(text)
+    if not masked:
+        return None
+    body, truncated = cut(masked, limit)
+    return body, redacted, truncated
+
+
 def make_message(*, external_id: str, role: str, author: str, at: datetime, text: object,
                  model: object = None) -> ParsedMessage | None:
     """The masked message, None when nothing is left; ValueError on an invalid field."""
