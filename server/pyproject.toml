@@ -13,6 +13,7 @@ dependencies = [
     "starlette>=0.51.0",
     "tzdata>=2026.4",
     "uvicorn[standard]>=0.54.0",
+    "websockets>=17.1",
     "zstandard>=0.25.0",
 ]
 

@@ -250,6 +250,7 @@ dependencies = [
     { name = "starlette" },
     { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
     { name = "zstandard" },
 ]
 
@@ -268,6 +269,7 @@ requires-dist = [
     { name = "starlette", specifier = ">=0.51.0" },
     { name = "tzdata", specifier = ">=2026.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
+    { name = "websockets", specifier = ">=17.1" },
     { name = "zstandard", specifier = ">=0.25.0" },
 ]
 
