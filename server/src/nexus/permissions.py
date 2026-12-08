@@ -97,3 +97,13 @@ def check_conversations(actor: str) -> None:
         raise Forbidden(
             "human_only", "conversations : lecture réservée aux humains (messages privés de Loïc)"
         )
+
+
+def check_chats(actor: str) -> None:
+    """The native chat holds Loïc's private messages and speaks for him: humans only (ADR-027,
+    spec lot 2 §5.2). Checked by the router before any validation or read, like
+    `check_conversations`."""
+    if actor not in HUMANS:
+        raise Forbidden(
+            "human_only", "discussions : réservées aux humains (messages privés de Loïc)"
+        )
