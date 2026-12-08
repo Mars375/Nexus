@@ -2,7 +2,7 @@
 
 Humans only, `no-store`, fixed words (see `chats.http`). The reads work whatever the channel:
 what was written is the truth, and Loïc reads it again after switching the channel off (N12).
-Nothing here calls Hermes: the channel state is read from the settings only (N14).
+Only `chat-channels` calls Hermes, through `attach` alone, at most once a minute (G12).
 
 Fixed paths are declared before `{chat_ref}`: `search` and `messages` are not references.
 """
@@ -167,15 +167,22 @@ def read_messages(chat_ref: str, session: SessionDep, after: Cursor = None,
 
 
 def channel_view(request: Request) -> ChannelOut:
-    """The `hermes-gateway` channel from the settings alone: no process, URL, port, path nor
-    profile (N14). PR 3 adds the check by `attach` and its states."""
+    """The `hermes-gateway` channel: off from the settings (N14), else checked by `attach` (G12).
+    Never a URL, port, ticket, path nor profile."""
     settings = request.app.state.settings
+    checked = None
     if chat_settings.gateway_enabled(settings):
+        checked = request.app.state.chat_channel.read(settings)
         enabled, state, code = True, "pending", None
     elif settings.chats.hermes_gateway:
         enabled, state, code = False, "disabled", "hermes_bin_missing"
     else:
         enabled, state, code = False, "disabled", "channel_off"
+    if checked is not None:
+        return ChannelOut(channel="hermes-gateway", agents=["helios"], enabled=True,
+                          state=checked.state, code=checked.code,
+                          last_check_at=checked.last_check_at, source="hermes-gateway",
+                          measured_at=now())
     return ChannelOut(channel="hermes-gateway", agents=["helios"], enabled=enabled, state=state,
                       code=code, last_check_at=None, source="nexus.settings", measured_at=now())
 

@@ -35,6 +35,7 @@ def child_env(
 def spawn(
     argv: list[str], cwd: str, env: dict[str, str], *, text: bool = True,
     stderr: int | None = None, contain: bool = False, stdin: int = subprocess.PIPE,
+    hide_window: bool = False,
 ) -> subprocess.Popen:
     """A list of arguments, never a shell. Its own process group so the tree can be killed.
 
@@ -43,10 +44,14 @@ def spawn(
     `contain=True` (runs of Codex and claude-code, spec #186 §4): under Windows the process starts
     inside a job object (`process_job_win`); under POSIX `kill_tree` also waits until its process
     group is empty. `contain=False` (Hermes) launches exactly as before.
+    `hide_window=True` (the `attach` of the chat) adds `CREATE_NO_WINDOW` under Windows: a console
+    program started by a server without a console would otherwise open a window. Never
+    `DETACHED_PROCESS`, for which Windows Terminal opens one (`process_support.py`).
     """
     options: dict = {}
     if sys.platform == "win32":
-        options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | (
+            subprocess.CREATE_NO_WINDOW if hide_window else 0)
     else:
         options["start_new_session"] = True
     if text:
@@ -90,6 +95,7 @@ def kill_tree(process: subprocess.Popen, timeout: float = 10.0) -> bool:
             subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 capture_output=True, timeout=timeout, check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
         except (OSError, subprocess.TimeoutExpired):
             return False

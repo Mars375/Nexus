@@ -337,6 +337,7 @@ Précisions de la PR 2 (plan `2026-12-07-conversations-lot2-pr2.md`, N3 à N18) 
 - **Confirmation** (N7) : toute empreinte fournie doit égaler celle du texte masqué recalculé, même quand le masquage ne change rien.
 - **Débit** (N10) : toute ligne sortante créée dans l'heure glissante (stricte), quel que soit son état, toutes discussions confondues ; `Retry-After` = secondes entières jusqu'à la sortie de la plus ancienne, au moins 1.
 - **`GET /api/chat-channels` sans `attach`** (N14) : `disabled` (`channel_off` ou `hermes_bin_missing`) ou `pending`, `source: "nexus.settings"` ; la PR 3 ajoute la vérification et les autres états.
+- **`GET /api/chat-channels` par `attach`** (PR 3a, G12) : canal allumé, au plus un `attach` par minute, un seul à la fois (une lecture concurrente rend le dernier état, ou `pending` sans état) ; `ok`, `outdated` (`gateway_outdated`), `incompatible` (`gateway_incompatible`), sinon `unavailable` avec le code, **`hermes_bin_missing` compris** (interrupteur et binaire configuré mais introuvable, sans processus) ; `source: "hermes-gateway"` et `last_check_at` après une vérification. Un binaire non configuré reste `disabled` `hermes_bin_missing` (M13).
 - **`DELETE`** (N18) : 204, puis 404 ; un `queued` ou un `unknown` n'empêche pas la suppression.
 - **`current_outgoing`** (N13) : le détail d'une discussion porte le message sortant en cours, sinon le dernier sortant, et `pending_actions` filtrés par les routes de gestes existantes (aucune en PR 2).
 
@@ -509,6 +510,38 @@ Précisions du plan `docs/superpowers/plans/2026-12-07-conversations-lot2-pr2.md
 - **N25** : ni WebSocket ni journal d'événements.
 
 Corrections du cadrage relevées par ce plan (son §9) : la capacité devient exacte à la route (N9) mais reste tenue par le travailleur en PR 3 ; canal allumé sans travailleur, quatre messages `queued` bloquent tout envoi jusqu'au redémarrage ; `hermes_profile` n'est écrit que par le travailleur (N11) ; `chat-channels` porte `source: "nexus.settings"` (N14) ; `redact` ne masque pas toujours `uuid4().hex` (environ 82 % des tirages), ce qui ne change pas la règle (une clé est refusée si et seulement si le masquage la change).
+
+### Plan de la PR 3 (2026-12-08)
+
+Précisions du plan `docs/superpowers/plans/2026-12-08-conversations-lot2-pr3.md`, **choisies par l'agent sous la délégation totale de Loïc du 2026-11-25** (ADR-024) ; les écarts de 3b à 3d s'y ajouteront :
+
+- **G1** : quatre PR sans empilement (3a `attach` et état du canal, 3b client WebSocket, 3c tours, 3d travailleur et preuve réelle).
+- **G2** : exécuteur propre d'`attach`, argv exact, environnement filtré, `spawn(hide_window=True)`, 20 s, 64 Kio, stderr jeté.
+- **G3** : codes de sortie et lecture de la sortie, dans un ordre fixe.
+- **G4** : URL locale `ws://<boucle locale>:<port>/api/ws`, rien d'autre ; refus sans connexion.
+- **G5** : profil `default` seul (nom nu, ou chemin hors de `profiles/`).
+- **G6** : ticket jamais gardé ; `GatewayError(code)` levée hors de tout `except`.
+- **G7** : connexion WebSocket sans proxy ni `Origin`, journal `websockets` muet (3b).
+- **G8** : JSON-RPC en liste blanche de neuf méthodes, questions du serveur → `-32601` (3b).
+- **G9** : enveloppes et formes des réponses (3b).
+- **G10** : codes fermés d'avant et d'après la trame, permanents et transitoires.
+- **G11** : issue d'un reçu `terminal` en table fermée (3c, 3d).
+- **G12** : état du canal par `attach`, au plus une fois par minute, un seul à la fois.
+- **G13** : table des transitions pure (3c).
+- **G14** : une transaction courte par changement d'état, ouverte par l'`UPDATE` gardé (3c).
+- **G15** : attribution stricte des lignes du tour, sinon `foreign_rows` (3c).
+- **G16** : messages entrants masqués, horodatés par Nexus (3c).
+- **G17** : balayage `submitting → unknown` `restart_in_flight` au démarrage (3c).
+- **G18** : aucune nouvelle demande après la trame ; liste des refus d'avant admission vide (3c, 3d).
+- **G19** : route Abandonner (3c).
+- **G20** : préparer en `queued`, prendre juste avant la trame (3d).
+- **G21** : borne des 60 s ancrée sur `created_at`, revérifiée avant la prise (3d).
+- **G22** : `session.create` perdu renvoyé sous le même `request_id` (3d).
+- **G23** : curseur de départ lu jusqu'à une page vide (3d).
+- **G24** : attente attachée, reçus toutes les 5 s, échéance persistante (3d).
+- **G25** : `ChatWorker` dans le lifespan, un envoi à la fois, au plus 4 tours attachés (3d).
+- **G26** : `admitted` canal éteint : reste `admitted` (3d).
+- **G27** : journaux à références, comptes et codes fixes seulement.
 
 ## 13. Questions qui reviennent à Loïc
 
