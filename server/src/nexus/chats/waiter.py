@@ -3,8 +3,9 @@
 The waiter keeps its connection attached to the session, so that the gateway answers `-32601`
 to a question of the server (nothing is ever approved), and asks `prompt.receipt` every
 `RECEIPT_SECONDS`. Its deadline is `admitted_at + NEXUS_CHAT_REPLY_MAX_MINUTES`, a persistent
-instant: a restart opens no new window. A cut reconnects (`attach`, `session.resume`) at most
-once per `RECONNECT_SECONDS`, until the deadline.
+instant: a restart opens no new window. It bounds the whole wait: a receipt or rows that
+come back after it are not written as an answer (`reply_timeout`). A cut
+reconnects (`attach`, `session.resume`) at most once per `RECONNECT_SECONDS`, until the deadline.
 
 Every turn of the loop reads the message again: when it is no longer the `admitted` message of
 this admission (a gesture of PR 4), the wait ends and writes nothing. A receipt `unknown` ends it
@@ -155,6 +156,9 @@ class Waiter:
         if cut:
             await self._drop()
             return False
+        if self._left(row) <= 0:  # the deadline bounds the whole wait, the answer included
+            await self._unknown(row, "reply_timeout")
+            return True
         if received.status == "unknown":
             await self._unknown(row, "turn_lost")
             return True
@@ -174,6 +178,8 @@ class Waiter:
         cursor = row.cursor
         try:
             for _ in range(PAGES_MAX):
+                if self._left(row) <= 0:
+                    break
                 page = await shapes.transcript(self.link.conn, self.link.opened.live_id, cursor)
                 pages.append(page)
                 if not page.rows:
@@ -191,6 +197,9 @@ class Waiter:
         if cut:
             await self._drop()
             return False
+        if self._left(row) <= 0:  # the rows came too late: nothing is stored as an answer
+            await self._unknown(row, "reply_timeout")
+            return True
         done = (Conclusion("unknown", "foreign_rows", None, ()) if pages is None
                 else conclude(received, attribute(pages, row.body)))
         state = await self.env.db.run(lambda s: turns.settle(

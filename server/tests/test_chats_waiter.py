@@ -46,10 +46,15 @@ def no_process(monkeypatch):
     forbid_processes(monkeypatch)
 
 
-def drive(client, settings, sim, mid, scenario=None, *, clock=None, **gateway):
+START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
+
+
+def drive(client, settings, sim, mid, scenario=None, *, clock=None, attach_errors=(),
+          **gateway):
     """Run one waiter to its end (10 s at most); `scenario(rig, task)` runs beside it."""
     async def main() -> Rig:
         async with Rig(client, settings, sim, **gateway) as rig:
+            rig.attach_errors = list(attach_errors)
             task = asyncio.create_task(Waiter(rig.env(clock), mid).run())
             side = asyncio.create_task(scenario(rig, task)) if scenario else None
             await asyncio.wait_for(task, 10)
@@ -157,11 +162,50 @@ def test_the_deadline_is_anchored_on_admitted_at_and_survives_a_restart(client, 
     assert rig.attaches == [] and rig.gateway.connections == 0
 
 
+def expire_after(sim, clock, polls=2):
+    async def scenario(_rig, _task):
+        while sim.polls < polls:
+            await asyncio.sleep(0.01)
+        clock.at = START + timedelta(minutes=2)
+    return scenario
+
+
+def advancing(clock, to):
+    """A hook that moves the clock (the read took that long), then lets the call go on."""
+    async def hook(_ws, _frame):
+        clock.at = to
+        return False
+    return hook
+
+
+@pytest.mark.parametrize("method", ["prompt.receipt", "session.transcript"])
+def test_a_turn_concluded_after_the_deadline_is_not_answered(client, settings, method):
+    # The deadline bounds the whole wait: a terminal receipt, or the rows, that come back after
+    # `admitted_at + 1 minute` write nothing but `reply_timeout`.
+    sim = Sim()
+    _chat, mid = seed_wait(client, sim, at=START)
+    clock = FakeClock(START)
+    sim.hooks[method] = advancing(clock, START + timedelta(minutes=1, microseconds=1))
+    drive(client, settings, sim, mid, clock=clock)
+    assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
+
+
+@pytest.mark.parametrize("method", ["prompt.receipt", "session.transcript"])
+def test_a_turn_concluded_just_before_the_deadline_is_answered(client, settings, method):
+    sim = Sim()
+    _chat, mid = seed_wait(client, sim, at=START)
+    clock = FakeClock(START)
+    sim.hooks[method] = advancing(clock, START + timedelta(minutes=1, microseconds=-1))
+    drive(client, settings, sim, mid, clock=clock)
+    assert state(client, mid) == ("answered", None) and inbound(client) == 1
+
+
 def test_a_held_turn_ends_in_reply_timeout(client, settings):
     sim = Sim()
     sim.receipts = [{"status": "started"}]
-    _chat, mid = seed_wait(client, sim, ago=59.7)  # 0.3 s left of the one minute
-    drive(client, settings, sim, mid)
+    _chat, mid = seed_wait(client, sim, at=START)
+    clock = FakeClock(START)
+    drive(client, settings, sim, mid, expire_after(sim, clock), clock=clock)
     assert state(client, mid) == ("unknown", "reply_timeout") and sim.polls >= 2
 
 
@@ -220,16 +264,18 @@ def test_reconnection_is_throttled_while_the_gateway_is_down(client, settings, m
 
 def test_a_permanent_code_on_reconnect_is_retried_until_the_deadline(client, settings):
     sim = Sim()
-    _chat, mid = seed_wait(client, sim, ago=59.8)
-    rig = Rig(client, settings, sim)
-    rig.attach_errors = [GatewayError("gateway_outdated")] * 100
-    asyncio.run(_run(rig, mid))
+    _chat, mid = seed_wait(client, sim, at=START)
+    clock = FakeClock(START)
+
+    async def expire(rig, _task):  # after three failed reconnections, the deadline comes
+        while len(rig.attaches) < 3:
+            await asyncio.sleep(0.01)
+        clock.at = START + timedelta(minutes=2)
+
+    rig = drive(client, settings, sim, mid, expire, clock=clock,
+                attach_errors=[GatewayError("gateway_outdated")] * 100)
+    assert len(rig.attaches) >= 3 and sim.resumes == 0
     assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
-
-
-async def _run(rig, mid):
-    async with rig:
-        await asyncio.wait_for(Waiter(rig.env(), mid).run(), 10)
 
 
 # --- D16: questions of the server ---------------------------------------------------------
@@ -270,8 +316,15 @@ def test_a_turn_held_by_a_question_ends_in_reply_timeout(client, settings):
     sim = Sim()
     sim.receipts = [{"status": "started"}]
     questions_then_answer(sim)
-    _chat, mid = seed_wait(client, sim, ago=59.7)
-    rig = drive(client, settings, sim, mid)
+    _chat, mid = seed_wait(client, sim, at=START)
+    clock = FakeClock(START)
+
+    async def expire(_rig, _task):  # once both questions were asked and refused
+        while sim.polls < 2:
+            await asyncio.sleep(0.01)
+        clock.at = START + timedelta(minutes=2)
+
+    rig = drive(client, settings, sim, mid, expire, clock=clock)
     assert state(client, mid) == ("unknown", "reply_timeout")
     assert len(refused(rig)) == 2 and all("result" not in f for f in refused(rig))
 
