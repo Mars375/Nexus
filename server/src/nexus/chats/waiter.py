@@ -84,7 +84,7 @@ class Waiter:
         try:
             await self._loop()
         except Stopping:
-            pass
+            self._cancelled = True  # the worker is stopping: close the socket, no `detach`
         except asyncio.CancelledError:
             self._cancelled = True
             raise
@@ -201,12 +201,15 @@ class Waiter:
     async def _release(self) -> None:
         """End of the wait: detach (unless cancelled), close, count the refused questions."""
         link = self.link
-        if link is not None and not self._cancelled:
-            try:
-                await shapes.detach(link.conn, link.opened.live_id, link.opened.subscription_id)
-            except (GatewayError, RpcRefused):
-                pass
-        await self._drop()
+        try:
+            if link is not None and not self._cancelled:
+                try:
+                    await shapes.detach(link.conn, link.opened.live_id,
+                                        link.opened.subscription_id)
+                except (GatewayError, RpcRefused):
+                    pass
+        finally:  # also when cancelled in the detach: the socket is always closed
+            await self._drop()
         if self._refused:
             log.info("chat : %s : %d questions de la passerelle refusées",
                      refs.chat_message_ref(self.message_id), self._refused)

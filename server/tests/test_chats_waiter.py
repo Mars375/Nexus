@@ -387,10 +387,11 @@ def test_cancelling_closes_the_socket_without_detaching(client, settings):
                 if not rig.gateway.live:
                     break
                 await asyncio.sleep(0.01)
+            rig.open_at_end = len(rig.gateway.live)  # before the server itself closes them
             return rig
 
     rig = asyncio.run(main())
-    assert not rig.gateway.live and "session.detach" not in rig.methods()
+    assert rig.open_at_end == 0 and "session.detach" not in rig.methods()
     assert state(client, mid) == ("admitted", None) and inbound(client) == 0
 
 
@@ -422,3 +423,58 @@ def test_logs_never_hold_a_body_an_id_or_the_ticket(client, settings, caplog):
     for forbidden in (BODY, "réponse secrète", SID, AID, rig.ticket, "127.0.0.1",
                       str(rig.gateway.port)):
         assert forbidden not in text
+
+
+def test_stopping_with_an_open_connection_closes_it_without_detaching(client, settings):
+    # `Db.stop` while the wait holds a connection: the next read raises `Stopping`; the shutdown
+    # invariant is the same as a cancellation (socket closed, no `session.detach`).
+    sim = Sim()
+    sim.receipts = [{"status": "started"}]
+    _chat, mid = seed_wait(client, sim)
+
+    async def main():
+        async with Rig(client, settings, sim) as rig:
+            task = asyncio.create_task(Waiter(rig.env(), mid).run())
+            while sim.polls < 2:
+                await asyncio.sleep(0.01)
+            rig.db.stop()
+            await asyncio.wait_for(task, 5)
+            for _ in range(200):
+                if not rig.gateway.live:
+                    break
+                await asyncio.sleep(0.01)
+            rig.open_at_end = len(rig.gateway.live)  # before the server itself closes them
+            return rig
+
+    rig = asyncio.run(main())
+    assert rig.open_at_end == 0 and "session.detach" not in rig.methods()
+    assert state(client, mid) == ("admitted", None) and inbound(client) == 0
+
+
+def test_cancelling_during_the_detach_still_closes_the_socket(client, settings):
+    sim = Sim()
+    _chat, mid = seed_wait(client, sim)
+    async def main():
+        asked = asyncio.Event()
+
+        async def never_answer_detach(_ws, _frame):
+            asked.set()
+            return True  # no answer: the waiter stays in its detach
+
+        sim.hooks["session.detach"] = never_answer_detach
+        async with Rig(client, settings, sim) as rig:
+            task = asyncio.create_task(Waiter(rig.env(), mid).run())
+            await asyncio.wait_for(asked.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            for _ in range(200):
+                if not rig.gateway.live:
+                    break
+                await asyncio.sleep(0.01)
+            rig.open_at_end = len(rig.gateway.live)  # before the server itself closes them
+            return rig, task
+
+    rig, task = asyncio.run(main())
+    assert rig.open_at_end == 0 and task.done()
+    assert state(client, mid) == ("answered", None)  # the turn itself was already written
