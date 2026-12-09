@@ -343,6 +343,7 @@ def test_a_turn_ended_without_reply_does_not_move_the_thread(client, outcome, st
 
 READ_BACK = ["reply_timeout", "submit_lost", "restart_in_flight", "foreign_rows",
              "gateway_refused", "turn_lost"]
+WITH_ADMISSION = ["reply_timeout", "foreign_rows", "turn_lost"]  # H4: an admission in hand
 
 
 def cancelled() -> Conclusion:
@@ -359,10 +360,12 @@ def test_a_stopped_turn_settles_from_reply_timeout(client):
     assert [m.body for m in incoming(client)] == ["partiel"]
 
 
-@pytest.mark.parametrize("code", [c for c in READ_BACK if c != "reply_timeout"])
-def test_a_cancelled_receipt_settles_from_reply_timeout_only(client, code):
-    # Spec §4.5 and §7.2: `unknown → cancelled` is Stop, from `reply_timeout` only. A readback
-    # that finds another code's turn interrupted is refused here, nothing is written.
+@pytest.mark.parametrize(
+    "code", [c for c in READ_BACK if c not in ("reply_timeout", "foreign_rows")])
+def test_a_cancelled_receipt_settles_from_reply_timeout_and_foreign_rows_only(client, code):
+    # H4: `unknown → cancelled` is written from the two codes a readback may leave
+    # (`reply_timeout`, `foreign_rows`); another code holds no admission or no running turn,
+    # so it is refused here and nothing is written.
     chat, sent = seeded_turn(client, "unknown", code)
     before, count = message(client, sent), counts(client, chat)
     with pytest.raises(ValueError):
@@ -373,8 +376,15 @@ def test_a_cancelled_receipt_settles_from_reply_timeout_only(client, code):
     assert counts(client, chat) == count
 
 
-@pytest.mark.parametrize("code", READ_BACK)
-def test_a_readback_answers_from_any_code(client, code):
+def test_a_cancelled_receipt_settles_from_foreign_rows(client):
+    chat, sent = seeded_turn(client, "unknown", "foreign_rows")
+    assert run(client, turns.settle, sent, "unknown", AID, cancelled(),
+               current="foreign_rows") == "cancelled"
+    assert message(client, sent)["state_code"] == "turn_interrupted"
+
+
+@pytest.mark.parametrize("code", WITH_ADMISSION)
+def test_a_readback_answers_from_a_code_with_an_admission(client, code):
     chat, sent = seeded_turn(client, "unknown", code)
     assert run(client, turns.settle, sent, "unknown", AID, answered(),
                current=code) == "answered"
@@ -420,13 +430,15 @@ def test_abandon_committed_first_stores_nothing(client, monkeypatch):
         return real()
 
     monkeypatch.setattr(turns, "now", abandon_between)
-    assert run(client, turns.settle, sent, "unknown", AID, answered()) is None
+    assert run(client, turns.settle, sent, "unknown", AID, answered(),
+               current="reply_timeout") is None
     assert message(client, sent)["state"] == "abandoned" and incoming(client) == []
 
 
 def test_final_write_committed_first_refuses_abandon(client):
     chat, sent = seeded_turn(client, "unknown")
-    assert run(client, turns.settle, sent, "unknown", AID, answered()) == "answered"
+    assert run(client, turns.settle, sent, "unknown", AID, answered(),
+               current="reply_timeout") == "answered"
     assert not run(client, turns.abandon, sent)
     assert message(client, sent)["state"] == "answered" and len(incoming(client)) == 1
 
@@ -436,7 +448,8 @@ def race(client, sent) -> dict:
     barrier = threading.Barrier(2)
     out = {}
     writes = {"abandon": lambda s: turns.abandon(s, sent),
-              "settle": lambda s: turns.settle(s, sent, "unknown", AID, answered())}
+              "settle": lambda s: turns.settle(
+                  s, sent, "unknown", AID, answered(), current="reply_timeout")}
 
     def go(name):
         barrier.wait()

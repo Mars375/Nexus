@@ -2,8 +2,8 @@
 
 `check` is called by every write of `turns` before it writes: a transition off the table is a
 programming error, refused with the names of the states and codes only. The table holds every
-transition of the spec, those of PR 4 included (retry, readback, stop, resolve lost), so PR 4
-does not touch it. `states` keeps the gestures the interface offers.
+transition of the spec, those of PR 4 included (retry, readback, stop, resolve lost); PR 4a
+aligned the codes `unknown` may leave from (H4). `states` keeps the gestures offered.
 """
 
 from __future__ import annotations
@@ -34,6 +34,10 @@ PRE_ADMISSION_REFUSALS: frozenset[str] = frozenset()
 _NONE = frozenset({None})
 _ANY = None  # the transition does not depend on the current code
 _ENDS = frozenset({"turn_failed", "turn_outcome_unknown"})
+# H4: the codes born of `admitted → unknown`, the only ones with an admission id in hand; the
+# codes born of `submitting → unknown` have none, so no read can settle them.
+WITH_ADMISSION = frozenset({"reply_timeout", "foreign_rows", "turn_lost"})
+_READ = frozenset({"reply_timeout", "foreign_rows"})  # codes a readback may leave or recode
 
 # (from, to) -> (the new codes admitted, the current codes admitted or `_ANY`). Plan §4.
 _TABLE: dict[tuple[str, str], tuple[frozenset, frozenset | None]] = {
@@ -50,10 +54,12 @@ _TABLE: dict[tuple[str, str], tuple[frozenset, frozenset | None]] = {
     ("admitted", "cancelled"): (frozenset({"turn_interrupted"}), _ANY),
     ("admitted", "unknown"): (frozenset({"reply_timeout", "turn_lost", "foreign_rows"}), _ANY),
     ("failed", "queued"): (_NONE, _ANY),  # PR 4: retry
-    ("unknown", "admitted"): (_NONE, _ANY),  # PR 4: readback
-    ("unknown", "answered"): (_NONE, _ANY),
-    ("unknown", "failed_after_submit"): (_ENDS, _ANY),
-    ("unknown", "cancelled"): (frozenset({"turn_interrupted"}), frozenset({"reply_timeout"})),
+    # PR 4 (H4): only a code that holds an admission lets a read settle or resume the turn.
+    ("unknown", "admitted"): (_NONE, _READ),  # readback resumes the wait
+    ("unknown", "answered"): (_NONE, WITH_ADMISSION),
+    ("unknown", "failed_after_submit"): (_ENDS, _READ),
+    ("unknown", "cancelled"): (frozenset({"turn_interrupted"}), _READ),
+    ("unknown", "unknown"): (frozenset({"turn_lost", "foreign_rows"}), _READ),  # a recoding
     ("unknown", "lost"): (_NONE, frozenset({"turn_lost"})),  # PR 4: resolve lost
     ("unknown", "abandoned"): (_NONE, _ANY),  # the gesture of 3c, from any code
 }

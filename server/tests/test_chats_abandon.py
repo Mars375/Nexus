@@ -145,7 +145,8 @@ def test_a_readback_that_wins_first_makes_abandon_a_409(client, monkeypatch):
     def readback_commits_first(session, message_id):
         done = Conclusion("answered", None, 10, (Reply(11, "OK", False, False),))
         with client.app.state.sessionmaker() as other:
-            assert turns.settle(other, message_id, "unknown", "adm-1", done) == "answered"
+            assert turns.settle(other, message_id, "unknown", "adm-1", done,
+                                current="reply_timeout") == "answered"
         return real(session, message_id)
 
     monkeypatch.setattr(turns, "abandon", readback_commits_first)
