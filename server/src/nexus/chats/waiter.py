@@ -116,6 +116,10 @@ class Waiter:
                 reconnected = started
                 await self._reconnect(row)
                 if self.link is None:
+                    left = self._left(row)  # the attempt may have used what was left
+                    if left <= 0:
+                        await self._unknown(row, "reply_timeout")
+                        return
                     await clock.sleep(min(RECEIPT_SECONDS, left))
                     continue
             if await self._poll(row):

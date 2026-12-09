@@ -19,6 +19,7 @@ from worker_support import (
 )
 
 from nexus.chats import waiter
+from nexus.chats.gateway_cli import GatewayError
 from nexus.chats.settings import ChatSettings
 from nexus.chats.waiter import Waiter
 
@@ -155,4 +156,31 @@ def test_no_idle_nor_receipt_after_a_reconnection_that_overran_the_deadline(clie
 
     asyncio.run(main())
     assert idled == [] and sim.polls == 0
+    assert state(client, mid) == ("unknown", "reply_timeout")
+
+
+def test_no_sleep_after_a_failed_reconnection_that_overran_the_deadline(client, settings):
+    # The reconnection fails, and took longer than what was left: no sleep with the old
+    # remainder (up to RECEIPT_SECONDS past the deadline), `reply_timeout` at once.
+    sim = Sim()
+    _chat, mid = seed_wait(client, sim, at=START)
+    slept = []
+
+    class Spy(FakeClock):
+        async def sleep(self, seconds):
+            slept.append(seconds)
+
+    clock = Spy(START)
+
+    async def main():
+        async with Rig(client, settings, sim) as rig:
+            def failing_attach(_settings):
+                clock.at = START + timedelta(minutes=1, microseconds=1)
+                raise GatewayError("gateway_down")
+
+            rig.attach = failing_attach
+            await asyncio.wait_for(Waiter(rig.env(clock), mid).run(), 10)
+
+    asyncio.run(main())
+    assert slept == [] and sim.polls == 0
     assert state(client, mid) == ("unknown", "reply_timeout")
