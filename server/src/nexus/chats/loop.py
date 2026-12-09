@@ -98,6 +98,11 @@ class Attaching:
             self._running -= 1
             self._cond.notify_all()
 
+    def close(self) -> None:
+        """Shut the door now, without waiting: no `attach` starts after this."""
+        with self._cond:
+            self._closed = True
+
     def close_and_wait(self, timeout: float) -> bool:
         with self._cond:
             self._closed = True
@@ -195,12 +200,12 @@ class ChatWorker:
                 raise
             except Exception as error:  # noqa: BLE001 - one message never stops the others
                 _log_failure(error)
-                await self._expire(message_id)
+                await self._expire(message_id, no_slot=message_id in self._refused)
 
-    async def _expire(self, message_id: int) -> None:
+    async def _expire(self, message_id: int, *, no_slot: bool = False) -> None:
         """A message that keeps failing is closed once its bound has passed, not left queued."""
         try:
-            await self.sender.expire(message_id)
+            await self.sender.expire(message_id, no_slot=no_slot)
         except Stopping:
             raise
         except Exception as error:  # noqa: BLE001
@@ -254,12 +259,20 @@ class ChatWorker:
             return
         self._stopped = True
         self.db.stop()  # no write starts any more
+        self._attaching.close()  # nor any `attach`, even one already queued in a thread
         tasks = [t for t in (self._task, *self._waits.values()) if t is not None]
         owned = list(self._owned.values())
         for task in tasks:
             task.cancel()
+        # Shielded: a cancelled `stop` must not cancel the waits a second time, inside their own
+        # cleanup (a socket close interrupted there may leave its transport open).
+        gathered = asyncio.ensure_future(asyncio.gather(*tasks, return_exceptions=True))
         try:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.shield(gathered)
+            except asyncio.CancelledError:
+                await gathered  # the waits end their cleanup before the cancellation goes on
+                raise
         finally:  # also when `stop` itself is cancelled: nothing stays open, nothing is skipped
             try:
                 await self._close_all(owned)

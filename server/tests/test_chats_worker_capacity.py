@@ -141,6 +141,36 @@ def test_a_slot_freed_after_the_bound_does_not_send_a_message_that_waited_for_it
     assert "session.create" not in harness.methods()
 
 
+def test_a_failed_capacity_check_still_ends_chat_capacity(client, settings, monkeypatch):
+    # The first `expire` of the message (a slot refused) fails: the catch-up must keep the
+    # cause, not record `gateway_timeout`.
+    from nexus.chats.sender import Sender
+
+    sim = Sim()
+    waiting(client, sim, 4)
+    _chat, fifth = seed_queued(client)
+    real, failed, late = Sender.expire, [], []
+
+    async def expire(self, message_id, *, no_slot=False):
+        if no_slot and late and not failed:
+            failed.append(1)
+            raise RuntimeError("sql")
+        return await real(self, message_id, no_slot=no_slot)
+
+    monkeypatch.setattr(Sender, "expire", expire)
+    async def scenario(h):
+        await h.worker.tick()
+        await until(lambda: h.gateway.connections == 4, "the four waits are connected")
+        await h.worker.tick()
+        h.clock.advance(61)
+        late.append(1)
+        await h.worker.tick()
+        assert failed == [1]
+        assert state(client, fifth) == ("failed", "chat_capacity")
+
+    run(client, settings, sim, scenario)
+
+
 def test_a_message_gone_from_the_queue_is_forgotten(client, settings):
     sim = Sim()
     waiting(client, sim, 4)

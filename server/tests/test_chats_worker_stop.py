@@ -99,9 +99,11 @@ def test_stop_during_a_send_leaves_the_message_queued_and_closes_the_socket(
         while not reached:
             await asyncio.sleep(0.01)
         assert h.open_connections() == 1
-        await h.worker.stop()
-        await settled(h)
-        gate.set()
+        try:
+            await h.worker.stop()
+            await settled(h)
+        finally:
+            gate.set()  # a failing check must not leave the gateway's handler hanging
 
     harness = run(client, settings, sim, scenario)
     assert state(client, mid) == ("queued", None)
@@ -145,6 +147,70 @@ def test_stop_waits_for_the_waits_to_finish_their_cleanup(client, settings, monk
             await asyncio.sleep(0.01)
         await h.worker.stop()
         assert cleaned == [1]  # `stop` returned once the wait had ended, not before
+
+    run(client, settings, sim, scenario)
+
+
+def test_an_attach_reaching_the_gate_while_stop_is_still_cancelling_is_refused(
+        client, settings, monkeypatch):
+    # `stop` is held in its cancellation phase by a slow cleanup: the door of `attach` is
+    # already shut, so a thread that only now reaches it spawns nothing.
+    sim = Sim()
+    sim.receipts = [{"status": "started"}]
+    seed_wait(client, sim, at=START)
+    gate = asyncio.Event()
+    real = waiter.Waiter._release
+
+    async def slow(self):
+        await gate.wait()
+        await real(self)
+
+    monkeypatch.setattr(waiter.Waiter, "_release", slow)
+
+    async def scenario(h):
+        await h.worker.tick()
+        await until(lambda: sim.polls >= 1, "the wait is polling")
+        attaches = len(h.rig.attaches)
+        stopping = asyncio.create_task(h.worker.stop())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        try:
+            with pytest.raises(link.Stopping):
+                await asyncio.to_thread(h.worker.env.attach, settings)
+            assert len(h.rig.attaches) == attaches
+        finally:
+            gate.set()
+            await stopping
+
+    run(client, settings, sim, scenario)
+
+
+def test_a_stop_cancelled_during_the_cancellation_phase_lets_the_waits_finish_their_cleanup(
+        client, settings, monkeypatch):
+    sim = Sim()
+    sim.receipts = [{"status": "started"}]
+    seed_wait(client, sim, at=START)  # a resumed wait: its link is not owned by the worker
+    cleaned, entered = [], []
+    real = waiter.Waiter._release
+
+    async def slow(self):
+        entered.append(1)
+        await asyncio.sleep(LATER)
+        cleaned.append(1)
+        await real(self)
+
+    monkeypatch.setattr(waiter.Waiter, "_release", slow)
+
+    async def scenario(h):
+        await h.worker.tick()
+        await until(lambda: sim.polls >= 1, "the wait is polling")
+        stopping = asyncio.create_task(h.worker.stop())
+        await until(lambda: entered, "the wait is cleaning up")
+        stopping.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+        assert cleaned == [1]  # the cleanup was not cancelled a second time
+        await settled(h)
 
     run(client, settings, sim, scenario)
 
