@@ -235,6 +235,14 @@ def quiet_run_supervisor(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def quiet_chat_worker(monkeypatch):
+    """The chat worker never ticks on its own in tests: they call `ChatWorker.tick`."""
+    from nexus.chats import loop
+
+    monkeypatch.setattr(loop, "POLL_SECONDS", 3600.0)
+
+
+@pytest.fixture(autouse=True)
 def no_hermes_from_the_shell(monkeypatch):
     """Loïc exports these for the real run and may commit from that shell: the hook runs the
     whole suite, which must not see them (it would try to register the real Hermes)."""
