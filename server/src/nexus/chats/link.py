@@ -1,0 +1,126 @@
+"""Plumbing shared by the senders and the waiters of the chat worker (plan lot 2 PR 3d, G24,
+G25): the clock, the guarded access to SQLite and one connection to the gateway.
+
+Every write of the worker runs in a thread, under one `threading.Lock`, and starts only when
+the worker is not stopping: `Db.drain` is how `ChatWorker.stop` waits for the write in progress
+before the engine is disposed (a task cancelled on the event loop does not stop its thread).
+Nothing received is logged here; every failure is a `GatewayError` with a fixed code.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TypeVar
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from nexus.chats import gateway_shapes as shapes
+from nexus.chats.gateway_cli import GatewayError
+from nexus.chats.gateway_client import Connection, RpcRefused, connect
+from nexus.clock import now as paris_now
+
+T = TypeVar("T")
+
+
+class Stopping(Exception):
+    """The worker is stopping: no new write starts."""
+
+
+class Clock:
+    """Instants in UTC (deadlines are persistent instants, compared as such), durations on the
+    monotonic clock; the tests replace it."""
+
+    def now(self) -> datetime:
+        return paris_now().astimezone(UTC)
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+class Db:
+    """One session per call, in a thread, under the worker's lock."""
+
+    def __init__(self, factory: sessionmaker[Session]) -> None:
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+
+    async def run(self, work: Callable[[Session], T]) -> T:
+        return await asyncio.to_thread(self._call, work)
+
+    def _call(self, work: Callable[[Session], T]) -> T:
+        with self._lock:
+            if self._stopping.is_set():  # checked under the lock, like `Conversations.tick`
+                raise Stopping
+            with self._factory() as session:
+                return work(session)
+
+    def stop(self) -> None:
+        self._stopping.set()
+
+    def drain(self, timeout: float | None) -> bool:
+        """Wait for the write in progress; False if it outlived `timeout` (None: no limit)."""
+        if not self._lock.acquire(timeout=-1 if timeout is None else timeout):
+            return False
+        self._lock.release()
+        return True
+
+
+@dataclass
+class Env:
+    """What a sender or a waiter needs: `attach(settings)` runs the CLI (blocking, so in a
+    thread, never under the SQLite lock)."""
+
+    db: Db
+    settings: object
+    attach: Callable
+    clock: Clock
+
+
+@dataclass
+class Link:
+    """One open connection and, once attached to a session, its live ids (memory only)."""
+
+    conn: Connection
+    described: shapes.Described
+    opened: shapes.Opened | None = None
+
+    async def close(self) -> None:
+        await self.conn.close()
+
+
+async def open_link(env: Env) -> Link:
+    """`attach`, connection and `runtime.describe`: `GatewayError` with a fixed code otherwise."""
+    attach = await asyncio.to_thread(env.attach, env.settings)
+    conn = await connect(attach)
+    described, refused = None, False
+    try:
+        described = await shapes.describe(conn, attach.profile_id)
+    except RpcRefused:
+        refused = True
+    except BaseException:
+        await conn.close()
+        raise
+    if refused:
+        await conn.close()
+        raise GatewayError("gateway_down")
+    return Link(conn, described)
+
+
+async def resume_link(env: Env, stored_id: str) -> Link:
+    """A new connection attached to the session `stored_id` (`session.resume`, no history)."""
+    link = await open_link(env)
+    try:
+        link.opened = await shapes.resume(link.conn, stored_id)
+    except BaseException:
+        await link.close()
+        raise
+    return link
