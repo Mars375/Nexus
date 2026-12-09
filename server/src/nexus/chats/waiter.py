@@ -35,7 +35,7 @@ from nexus.chats import gateway_shapes as shapes
 from nexus.chats import turns
 from nexus.chats.gateway_cli import GatewayError
 from nexus.chats.gateway_client import RpcRefused
-from nexus.chats.link import Env, Link, Stopping, resume_link
+from nexus.chats.link import Env, Link, Stopping, note_state, resume_link
 from nexus.chats.models import ChatMessage, ChatThread
 from nexus.chats.turn_rows import Conclusion, attribute, conclude
 from nexus.conversations import refs
@@ -45,7 +45,6 @@ log = logging.getLogger("nexus.chats")
 RECEIPT_SECONDS = 5.0
 RECONNECT_SECONDS = 30.0
 PAGES_MAX = 100
-_NOTED = frozenset({"failed", "failed_after_submit", "unknown"})
 
 
 @dataclass(frozen=True)
@@ -93,8 +92,7 @@ class Waiter:
             await self._release()
 
     def _note(self, state: str | None, code: str | None) -> None:
-        if state in _NOTED:
-            log.info("chat : %s → %s (%s)", refs.chat_message_ref(self.message_id), state, code)
+        note_state(self.message_id, state, code)
 
     async def _loop(self) -> None:
         env, clock = self.env, self.env.clock

@@ -34,24 +34,35 @@ class ChannelProbe:
 
     def __init__(self) -> None:
         self._running = threading.Lock()
-        self._last: ChannelState | None = None
-        # When the last check ended, on the monotonic clock: `now()` is Europe/Paris, and two
-        # aware instants of one zone subtract without their change of offset.
-        self._checked_at: float | None = None
+        # The last state and when it was seen, on the monotonic clock (`now()` is Europe/Paris,
+        # and two aware instants of one zone subtract without their change of offset): one
+        # pair under a short lock, so that `record` never waits for a running `attach`.
+        self._seen: tuple[ChannelState, float] | None = None
+        self._seen_lock = threading.Lock()
+
+    def _last(self) -> tuple[ChannelState, float] | None:
+        with self._seen_lock:
+            return self._seen
+
+    def record(self, code: str | None) -> None:
+        """What the chat worker met opening a connection (None: it worked): the same cache and
+        clock as a check (G12), so a failed send shows in the state of the channel."""
+        state = "ok" if code is None else STATES.get(code, "unavailable")
+        with self._seen_lock:
+            self._seen = (ChannelState(state, code, now()), monotonic())
 
     def read(self, settings) -> ChannelState | None:
         """The current state, checked again when the last check is a minute old; None while a
         first check is running elsewhere."""
         if not self._running.acquire(blocking=False):
-            return self._last
+            seen = self._last()
+            return None if seen is None else seen[0]
         try:
-            last = self._last
-            if last is not None and monotonic() - self._checked_at < PROBE_SECONDS:
-                return last
-            state, code = check(settings)
-            self._last = ChannelState(state, code, now())
-            self._checked_at = monotonic()
-            return self._last
+            seen = self._last()
+            if seen is not None and monotonic() - seen[1] < PROBE_SECONDS:
+                return seen[0]
+            self.record(check(settings)[1])
+            return self._last()[0]
         finally:
             self._running.release()
 

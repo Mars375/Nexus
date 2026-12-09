@@ -47,6 +47,10 @@ class Sim:
         self.transcripts = 0
         self.hooks: dict = {}
         self.refuse: dict[str, str | None] = {}  # method -> reason; popped once used
+        self.created: dict[str, str] = {}  # request_id -> stored id (one session per key)
+        self.creates: list[dict] = []
+        self.submits: list[dict] = []
+        self.admission: dict = {"admission_id": AID, "status": "queued"}
 
     async def respond(self, ws, frame: dict) -> None:
         method = frame["method"]
@@ -62,6 +66,19 @@ class Sim:
                 "profile_id": HOME, "instance_id": "inst-1",
                 "capabilities": ["durable-admission-v1", "session-transcript-v1"],
                 "session_create": {"sources": ["tui"], "parameters": ["request_id"]}})
+        elif method == "session.create":
+            params = frame["params"]
+            self.creates.append(params)
+            stored = self.created.setdefault(
+                params["request_id"], f"20261208_101500_{uuid.uuid4().hex[:6]}")
+            self.sessions.setdefault(stored, [])
+            live = f"live-{uuid.uuid4().hex[:8]}"
+            self.lives[live] = stored
+            await self._send(ws, frame, result={
+                "session_id": live, "stored_session_id": stored, "subscription_id": "sub-1"})
+        elif method == "prompt.submit":
+            self.submits.append(frame["params"])
+            await self._send(ws, frame, result=self.admission)
         elif method == "session.resume":
             stored = frame["params"]["session_id"]
             self.resumes += 1
@@ -156,7 +173,10 @@ class Rig:
 
         self.attaches.append(time.monotonic())
         if self.attach_errors:
-            raise self.attach_errors.pop(0)
+            item = self.attach_errors.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            item()  # a hook run before an attach that works
         return self.gateway.attach(self.ticket)
 
     def env(self, clock: Clock | None = None) -> Env:
