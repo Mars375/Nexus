@@ -215,6 +215,25 @@ def test_a_stop_cancelled_during_the_cancellation_phase_lets_the_waits_finish_th
     run(client, settings, sim, scenario)
 
 
+def test_the_attach_gate_is_shut_before_the_write_flag_goes_up(client, settings):
+    # A thread can reach `Attaching.enter` between the two synchronous calls of `stop`: the
+    # gate must already be shut when `Db.stop` runs, not just before the first await.
+    reached = []
+
+    async def scenario(h):
+        original = h.worker.db.stop
+
+        def spy():
+            reached.append(h.worker._attaching.enter())
+            original()
+
+        h.worker.db.stop = spy
+        await h.worker.stop()
+
+    run(client, settings, Sim(), scenario)
+    assert reached == [False]
+
+
 def test_no_write_starts_once_stop_has_begun(client, settings):
     async def scenario(h):
         await h.worker.stop()

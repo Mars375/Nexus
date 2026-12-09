@@ -258,8 +258,8 @@ class ChatWorker:
         if self._stopped:
             return
         self._stopped = True
-        self.db.stop()  # no write starts any more
-        self._attaching.close()  # nor any `attach`, even one already queued in a thread
+        self._attaching.close()  # no `attach` starts any more, even one already queued in a thread
+        self.db.stop()  # nor any write
         tasks = [t for t in (self._task, *self._waits.values()) if t is not None]
         owned = list(self._owned.values())
         for task in tasks:
