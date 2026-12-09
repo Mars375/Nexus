@@ -146,7 +146,7 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 ## Prochaine action immédiate
 
-**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) clos (#204 : PR 0 à 7 fusionnées, sessions Claude Code, Codex et Hermes lues, tâche née d'un message) ; lot 2 (chat natif et passerelle Hermes, ADR-027) : cadrage en PR 0, prochaine étape la PR 1 (modèle du chat).
+**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) clos (#204 : PR 0 à 7 fusionnées, sessions Claude Code, Codex et Hermes lues, tâche née d'un message) ; lot 2 (chat natif et passerelle Hermes, ADR-027) : PR 1 à 3d-ii fusionnées (modèle, API, `attach`, client de la passerelle, tours, envoyeur, attente) ; le travailleur du chat est branché dans le lifespan (PR 3d-iii, canal éteint par défaut) ; **la preuve réelle sur Helios (§4.9, §14.6) reste à lancer avec un jeton de Loïc** avant d'activer le canal, puis la PR 4 (gestes Relire, Arrêter, Réessayer).
 
 ---
 

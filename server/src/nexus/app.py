@@ -29,8 +29,10 @@ from nexus.auth.tickets import TicketStore
 from nexus.chats import api as chats_api
 from nexus.chats import api_send as chats_api_send
 from nexus.chats import channel as chats_channel
+from nexus.chats import loop as chats_loop
 from nexus.chats import store as chats_store
 from nexus.chats import turns as chats_turns
+from nexus.chats.settings import gateway_enabled
 from nexus.clock import now
 from nexus.config import Settings
 from nexus.conversations import api as conversations_api
@@ -142,12 +144,19 @@ def create_app(
         # Runs that were being watched when the previous process stopped: tracking is lost, and
         # nothing is relaunched on its own (ADR-023, D3).
         tasks: list[asyncio.Task] = []
+        app.state.chat_worker = None
         try:
             supervisor.mark_lost(app.state.sessionmaker)
             # Chat messages still queued never left: failed, before the first request (N20).
             chats_store.mark_restart(app.state.sessionmaker)
             # Messages being sent may have left: unknown, never sent again (G17).
             chats_turns.restart_in_flight(app.state.sessionmaker)
+            if gateway_enabled(settings):
+                # Sends the queued messages and waits for the answers; off, nothing runs and
+                # no `attach` is ever launched (G25, D19).
+                app.state.chat_worker = chats_loop.ChatWorker(
+                    app.state.sessionmaker, settings, observe=app.state.chat_channel.record)
+                app.state.chat_worker.start()
             tasks = [
                 asyncio.create_task(backup_loop()),
                 asyncio.create_task(nodes_loop(app, first_read)),
@@ -170,6 +179,9 @@ def create_app(
                 await first_read
             # Cancelling the task does not stop a pass running in its thread: it is asked to stop
             # and awaited, so the engines are never disposed under a write (plan PR 2, A14).
+            # Same for the chat worker: its sockets are closed and its writes ended before.
+            if app.state.chat_worker is not None:
+                await app.state.chat_worker.stop()
             conversations = getattr(app.state, "conversations", None)
             if conversations is not None and not await asyncio.to_thread(
                     conversations.stop, CONVERSATIONS_STOP_SECONDS):

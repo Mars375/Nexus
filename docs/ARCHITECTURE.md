@@ -86,6 +86,8 @@ watch(run_ref)          → événements du run (claimed, progress, blocked, don
 | `quotas` | Go usage, crédits Higgsfield, pools | 5 | fenêtres 429, soldes |
 | `cron` | Hermes cron (`jobs.json`, `executions.db`) | 4 | jobs, dernier/prochain run, échecs |
 
+**Travailleur du chat (lot 2, ADR-027, PR 3d-iii).** Le lifespan démarre un `ChatWorker` (`chats/loop.py`) à côté du superviseur des runs et de la boucle des conversations, **seulement si le canal est allumé** (`NEXUS_CHAT_HERMES_GATEWAY=1` et `NEXUS_HERMES_BIN` : canal éteint, aucune tâche, aucun `attach`). Une passe par seconde (sommeil d'abord) reprend l'attente de chaque message `admitted` (un redémarrage ne renvoie rien), puis envoie les messages `queued` **un à la fois, par id croissant** ; les attentes tournent en parallèle sur **quatre emplacements** au plus, gardés de la préparation à la fin de l'attente (sans emplacement, le message échoue `chat_capacity` à sa borne de 60 s). Les écritures SQLite passent par `asyncio.to_thread` sous un verrou ; `attach` bloque dans son propre fil, hors du verrou. À l'arrêt, **avant** `engine.dispose()`, `stop` annule les tâches (sockets fermées, sans `session.detach`, les messages `admitted` le restent), attend les fils d'`attach` (25 s au plus : 20 s d'`attach` et 5 s de purge de sa sortie) et l'écriture en cours (30 s, puis sans borne après un avertissement). Une passe ou un message qui échoue est journalisé par sa classe et n'arrête pas la boucle ; aucun texte, ticket ou id n'est journalisé. Les tests ne voient jamais de passe seule (fixture `quiet_chat_worker`).
+
 ### 3.3 Stockage
 
 - **`nexus.db` (SQLite)** — source de vérité pour : tâches, événements, runs (côté Nexus), approbations, décisions, conversations natives Nexus, politiques.
