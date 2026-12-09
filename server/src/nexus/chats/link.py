@@ -35,6 +35,10 @@ class Stopping(Exception):
     """The worker is stopping: no new write starts."""
 
 
+class Expired(Exception):
+    """The caller's bound passed between two steps: no new exchange starts."""
+
+
 class Clock:
     """Instants in UTC (deadlines are persistent instants, compared as such), durations on the
     monotonic clock; the tests replace it."""
@@ -116,10 +120,17 @@ class Link:
         await self.conn.close()
 
 
-async def open_link(env: Env) -> Link:
-    """`attach`, connection and `runtime.describe`: `GatewayError` with a fixed code otherwise."""
+async def open_link(env: Env, expired: Callable[[], bool] | None = None) -> Link:
+    """`attach`, connection and `runtime.describe`: `GatewayError` with a fixed code otherwise.
+    `expired()` is asked after `attach` and after the connection: when true, the next step does
+    not start (`Expired`, the socket closed)."""
     attach = await asyncio.to_thread(env.attach, env.settings)
+    if expired is not None and expired():
+        raise Expired
     conn = await connect(attach)
+    if expired is not None and expired():
+        await conn.close()
+        raise Expired
     described, refused = None, False
     try:
         described = await shapes.describe(conn, attach.profile_id)

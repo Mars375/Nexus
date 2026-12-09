@@ -33,7 +33,7 @@ from nexus.chats import gateway_shapes as shapes
 from nexus.chats import turns
 from nexus.chats.gateway_cli import GatewayError
 from nexus.chats.gateway_client import RpcRefused
-from nexus.chats.link import Env, Link, Stopping, note_state, open_link
+from nexus.chats.link import Env, Expired, Link, Stopping, note_state, open_link
 from nexus.chats.models import ChatMessage, ChatThread
 from nexus.chats.transitions import PERMANENT, PRE_ADMISSION_REFUSALS
 from nexus.conversations import refs
@@ -117,6 +117,7 @@ class Sender:
                 code = error.code
                 if code in PERMANENT:
                     break
+                self.last_code = code  # the last transient code seen (G21), for those behind
         await self._fail(message_id, code or self.last_code or "gateway_timeout")
         return None
 
@@ -146,12 +147,10 @@ class Sender:
         link: Link | None = None
         handed = False
         try:
-            link = await self._open()
-            if self._left(row.created_at) <= 0:
-                raise _Late
+            link = await self._open(row)
+            self._check(row)  # `link` is set: the `finally` closes it
             cursor = await self._session(link, row)
-            if self._left(row.created_at) <= 0:
-                raise _Late
+            self._check(row)
             stored = link.opened.stored_id
 
             def _take(session: Session):
@@ -167,6 +166,14 @@ class Sender:
             if taken.state != "submitting":
                 note_state(message_id, taken.state, taken.code)
                 return None  # gone, or failed on the thread (session or profile)
+            if self._left(row.created_at) <= 0:
+                # `take` came back late: the frame never leaves after the bound. Nothing was
+                # sent, so this is a failure of before the frame (`submitting → failed`).
+                code = self.last_code or "gateway_timeout"
+                if await self.env.db.run(lambda s: turns.after_frame(
+                        s, message_id, "failed", code)):
+                    note_state(message_id, "failed", code)
+                return None
             if await self._frame(message_id, link, row.body):
                 handed = True
                 return link
@@ -175,15 +182,21 @@ class Sender:
             if link is not None and not handed:
                 await link.close()  # no `detach`: only the socket
 
-    async def _open(self) -> Link:
+    def _check(self, row: Queued) -> None:
+        if self._left(row.created_at) <= 0:
+            raise _Late
+
+    async def _open(self, row: Queued) -> Link:
         env = self.env
         try:
-            link = await open_link(env)
+            link = await open_link(env, lambda: self._left(row.created_at) <= 0)
+        except Expired:
+            raise _Late from None
         except GatewayError as error:
-            self.last_code = error.code
-            env.observe(error.code)
+            env.observe(error.code)  # the open step only (the state of the channel)
             raise
         env.observe(None)
+        self.last_code = None  # a working open ends the outage this code told of
         return link
 
     async def _session(self, link: Link, row: Queued) -> str | None:
@@ -199,6 +212,7 @@ class Sender:
                 raise GatewayError("gateway_session_id")
             return None
         link.opened = await shapes.resume(conn, row.stored_id)
+        self._check(row)  # no read starts past the bound
         return await self._start_cursor(link, row)
 
     async def _start_cursor(self, link: Link, row: Queued) -> str | None:

@@ -9,7 +9,7 @@ import pytest
 from chats_support import chat_settings, forbid_processes
 from gateway_support import answer, calls, make_fake_gateway, payload, release, ticket
 from process_support import alive, wait_until
-from sender_support import VirtualClock, run_send, seed_queued
+from sender_support import VirtualClock, open_count, run_send, seed_queued
 from sqlalchemy import text
 from worker_support import Rig, Sim, state
 
@@ -79,12 +79,13 @@ def test_cancelled_after_the_frame_closes_the_socket_without_detach(
             with pytest.raises(asyncio.CancelledError):
                 await task
             await asyncio.sleep(0.1)
+            rig.open_at_return = open_count(rig.gateway)
             over.set()  # frees the handler of the fake gateway
             return rig
 
     rig = asyncio.run(main())
     assert state(client, mid) == ("submitting", None)
-    assert rig.gateway.live == set() and detaches(rig) == 0
+    assert rig.open_at_return == 0 and detaches(rig) == 0
 
 
 def test_cancelled_before_the_take_leaves_queued_and_closes_the_socket(
@@ -109,12 +110,13 @@ def test_cancelled_before_the_take_leaves_queued_and_closes_the_socket(
             with pytest.raises(asyncio.CancelledError):
                 await task
             await asyncio.sleep(0.1)
+            rig.open_at_return = open_count(rig.gateway)
             over.set()  # frees the handler of the fake gateway
             return rig
 
     rig = asyncio.run(main())
     assert state(client, mid) == ("queued", None) and sim.submits == []
-    assert rig.gateway.live == set() and detaches(rig) == 0
+    assert rig.open_at_return == 0 and detaches(rig) == 0
 
 
 def test_cancelled_between_the_admission_and_the_hand_over_closes_the_socket(
@@ -139,11 +141,12 @@ def test_cancelled_between_the_admission_and_the_hand_over_closes_the_socket(
             with pytest.raises(asyncio.CancelledError):
                 await task
             await asyncio.sleep(0.1)
+            rig.open_at_return = open_count(rig.gateway)
             return rig
 
     loop = task = None
     rig = asyncio.run(main())
-    assert state(client, mid) == ("admitted", None) and rig.gateway.live == set()
+    assert state(client, mid) == ("admitted", None) and rig.open_at_return == 0
 
 
 def test_an_unexpected_failure_of_the_write_never_leaves_submitting(
@@ -183,6 +186,7 @@ def test_a_refused_create_closes_the_socket_and_leaks_no_context(client, setting
                 caught.append(error)
             finally:
                 await opened.close()
+            rig.open_at_return = open_count(rig.gateway)
             return rig
 
     asyncio.run(main())
@@ -205,7 +209,7 @@ def test_a_refused_describe_closes_every_socket_and_logs_no_ticket(
     _chat, mid = seed_queued(client)
     with caplog.at_level(logging.DEBUG):
         rig, link_ = run_send(client, settings, sim, mid, VirtualClock())
-    assert link_ is None and rig.gateway.live == set()
+    assert link_ is None and rig.open_at_return == 0
     assert rig.gateway.connections == 3 and state(client, mid) == ("failed", "gateway_down")
     assert rig.ticket not in caplog.text
 

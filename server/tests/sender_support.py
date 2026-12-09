@@ -7,10 +7,17 @@ from datetime import UTC, datetime, timedelta
 
 from chats_support import new_thread, seed_out, thread_id
 from sqlalchemy import text
+from websockets.protocol import State
 from worker_support import BODY, START, Rig, Sim
 
 from nexus.chats.link import Clock
 from nexus.chats.sender import Sender
+
+
+def open_count(gateway) -> int:
+    """Connections still open on the gateway's side (a handler stuck in a hook keeps its
+    socket in `live` after the client left, so `live` alone proves nothing)."""
+    return sum(1 for ws in gateway.live if ws.state is State.OPEN)
 
 
 class VirtualClock(Clock):
@@ -65,6 +72,8 @@ def run_send(client, settings, sim: Sim, mid: int, clock: VirtualClock, *, scena
             if scenario is not None:
                 await scenario(rig, used)
             link = await asyncio.wait_for(used.send(mid), 10)
+            await asyncio.sleep(0.05)  # a socket the sender dropped is seen closed by now
+            rig.open_at_return = open_count(rig.gateway)  # 1 with a link handed over, else 0
             if link is not None:
                 await link.close()
             return rig, link

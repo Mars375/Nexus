@@ -41,6 +41,7 @@ def test_a_new_session_is_created_and_the_message_admitted(client, settings):
     chat, mid = seed_queued(client)
     rig, link = run_send(client, settings, sim, mid, VirtualClock())
     assert link is not None and state(client, mid) == ("admitted", None)
+    assert rig.open_at_return == 1  # the one connection, handed over open
     assert rig.methods() == ["runtime.describe", "session.create", "prompt.submit"]
     [params] = sim.submits
     assert params["text"] == BODY and params["submission_id"] == f"nexus-nx-chatmsg-{mid}"
@@ -173,7 +174,7 @@ def test_a_third_attempt_that_drags_past_the_bound_sends_nothing(client, setting
     errors = [GatewayError("gateway_inaccessible")] * 2 + [lambda: clock.advance(100)]
     rig, _link = run_send(client, settings, Sim(), mid, clock, attach_errors=errors)
     assert state(client, mid) == ("failed", "gateway_inaccessible")
-    assert rig.methods() == ["runtime.describe"]  # connected, described, then too late
+    assert rig.methods() == [] and rig.gateway.connections == 0  # too late to connect
 
 
 def test_no_attempt_is_planned_past_the_bound(client, settings):
@@ -277,7 +278,7 @@ def test_every_refusal_is_uncertain(client, settings, reason):
     _chat, mid = seed_queued(client)
     rig, link = run_send(client, settings, sim, mid, VirtualClock())
     assert link is None and state(client, mid) == ("unknown", "gateway_refused")
-    assert submits(rig) == 1 and rig.gateway.live == set()
+    assert submits(rig) == 1 and rig.open_at_return == 0
 
 
 @pytest.mark.parametrize("result", [{"voice_stopped": True}, {}, {"status": "queued"},
