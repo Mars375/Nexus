@@ -241,10 +241,10 @@ def test_admit_keeps_the_admission(client, monkeypatch):
 # --- C7 to C9: the final write -------------------------------------------------------------------
 
 
-def seeded_turn(client, state="admitted"):
+def seeded_turn(client, state="admitted", code="reply_timeout"):
     chat = new_thread(client)
     sent = seed_out(client, chat, state, body="Réponds OK", admission_id=AID,
-                    code="reply_timeout" if state == "unknown" else None)
+                    code=code if state == "unknown" else None)
     return chat, sent
 
 
@@ -317,12 +317,76 @@ def test_settle_stores_the_turn(client, monkeypatch):
 
 def test_settle_unknown_foreign_rows_keeps_the_turn_open(client):
     chat, sent = seeded_turn(client)
+    before = counts(client, chat)
     done = conclude(Receipt("terminal", "completed", 1), attribute([], "Réponds OK"))
     assert run(client, turns.settle, sent, "admitted", AID, done) == "unknown"
     row = message(client, sent)
     assert (row["state"], row["state_code"], row["settled_at"], row["hermes_row_id"]) == (
         "unknown", "foreign_rows", None, None)
-    assert incoming(client) == [] and counts(client, chat)[0] == 1
+    # No new message: the thread keeps its count and its place in the list.
+    assert incoming(client) == [] and counts(client, chat) == before
+
+
+@pytest.mark.parametrize(("outcome", "state"), [("failed", "failed_after_submit"),
+                                                ("interrupted", "cancelled")])
+def test_a_turn_ended_without_reply_does_not_move_the_thread(client, outcome, state):
+    chat, sent = seeded_turn(client)
+    before = counts(client, chat)
+    done = conclude(Receipt("terminal", outcome, 1), attribute(
+        [Page(({"row_kind": "message", "row_id": 5, "role": "user", "text": "Réponds OK"},),
+              "c", False)], "Réponds OK"))
+    assert run(client, turns.settle, sent, "admitted", AID, done) == state
+    assert incoming(client) == [] and counts(client, chat) == before
+
+
+# --- Settling a readback: the code the message holds (cancelled only after reply_timeout) -------
+
+READ_BACK = ["reply_timeout", "submit_lost", "restart_in_flight", "foreign_rows",
+             "gateway_refused", "turn_lost"]
+
+
+def cancelled() -> Conclusion:
+    return Conclusion("cancelled", "turn_interrupted", 10, (Reply(11, "partiel", False, False),))
+
+
+def test_a_stopped_turn_settles_from_reply_timeout(client):
+    chat, sent = seeded_turn(client, "unknown", "reply_timeout")
+    assert run(client, turns.settle, sent, "unknown", AID, cancelled(),
+               current="reply_timeout") == "cancelled"
+    row = message(client, sent)
+    assert (row["state"], row["state_code"], row["hermes_row_id"]) == (
+        "cancelled", "turn_interrupted", 10)
+    assert [m.body for m in incoming(client)] == ["partiel"]
+
+
+@pytest.mark.parametrize("code", [c for c in READ_BACK if c != "reply_timeout"])
+def test_a_cancelled_receipt_settles_from_reply_timeout_only(client, code):
+    # Spec §4.5 and §7.2: `unknown → cancelled` is Stop, from `reply_timeout` only. A readback
+    # that finds another code's turn interrupted is refused here, nothing is written.
+    chat, sent = seeded_turn(client, "unknown", code)
+    before, count = message(client, sent), counts(client, chat)
+    with pytest.raises(ValueError):
+        run(client, turns.settle, sent, "unknown", AID, cancelled(), current=code)
+    with pytest.raises(ValueError):
+        run(client, turns.settle, sent, "unknown", AID, cancelled())
+    assert message(client, sent) == before and incoming(client) == []
+    assert counts(client, chat) == count
+
+
+@pytest.mark.parametrize("code", READ_BACK)
+def test_a_readback_answers_from_any_code(client, code):
+    chat, sent = seeded_turn(client, "unknown", code)
+    assert run(client, turns.settle, sent, "unknown", AID, answered(),
+               current=code) == "answered"
+    assert message(client, sent)["state"] == "answered" and len(incoming(client)) == 1
+
+
+def test_a_settle_for_a_stale_code_writes_nothing(client):
+    chat, sent = seeded_turn(client, "unknown", "submit_lost")
+    before = message(client, sent)
+    assert run(client, turns.settle, sent, "unknown", AID, answered(),
+               current="reply_timeout") is None
+    assert message(client, sent) == before and incoming(client) == []
 
 
 @pytest.mark.parametrize("clash", ["reply", "user"])

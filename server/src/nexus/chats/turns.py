@@ -45,11 +45,16 @@ class Taken:
 
 
 def _guarded(session: Session, message_id: int, expected: str, target: str,
-             code: str | None, *where, keep_code: bool = False, **values):
+             code: str | None, *where, current: str | None = None, keep_code: bool = False,
+             **values):
     """The first write of a transaction: the guarded `UPDATE`, returning the thread id of the
     message or None when no row matched (the caller rolls back). `keep_code`: the message keeps
-    its code (an abandoned message still says why it was unknown)."""
-    transitions.check(expected, target, code)
+    its code (an abandoned message still says why it was unknown). `current`: the code the
+    message holds, which the table needs for `unknown → cancelled` and `→ lost`, and which the
+    `UPDATE` then requires too (a readback made on an older code writes nothing)."""
+    transitions.check(expected, target, code, current=current)
+    if current is not None:
+        where += (ChatMessage.state_code == current,)
     if not keep_code:
         values["state_code"] = code
     statement = (update(ChatMessage)
@@ -62,10 +67,11 @@ def _guarded(session: Session, message_id: int, expected: str, target: str,
 
 
 def _one(session: Session, message_id: int, expected: str, target: str, code: str | None,
-         *where, **values) -> bool:
+         *where, current: str | None = None, **values) -> bool:
     """One guarded change alone in its transaction."""
     try:
-        if _guarded(session, message_id, expected, target, code, *where, **values) is None:
+        if _guarded(session, message_id, expected, target, code, *where,
+                    current=current, **values) is None:
             session.rollback()
             return False
         session.commit()
@@ -159,15 +165,18 @@ def wait_unknown(session: Session, message_id: int, admission_id: str, code: str
 
 
 def _store_turn(session: Session, message_id: int, expected: str, admission_id: str,
-                done: Conclusion) -> bool:
+                done: Conclusion, current: str | None) -> bool:
     """The three writes of the final write, in the caller's transaction; False when the guard
     found nothing (rolled back by the caller)."""
     at = now()
     thread_id = _guarded(session, message_id, expected, done.state, done.code,
-                         _admitted_as(admission_id), hermes_row_id=done.user_row_id,
+                         _admitted_as(admission_id), current=current,
+                         hermes_row_id=done.user_row_id,
                          settled_at=None if done.state in PENDING else at)
     if thread_id is None:
         return False
+    if not done.replies:  # no new message: the thread keeps its count and its place
+        return True
     session.add_all(
         ChatMessage(thread_id=thread_id, direction="in", author="helios", at=at,
                     body=reply.body, redacted=reply.redacted, truncated=reply.truncated,
@@ -184,14 +193,16 @@ def _store_turn(session: Session, message_id: int, expected: str, admission_id: 
 
 
 def settle(session: Session, message_id: int, expected: str, admission_id: str,
-           done: Conclusion) -> str | None:
+           done: Conclusion, *, current: str | None = None) -> str | None:
     """The final write of a turn, all or nothing (§5): the outgoing message, Helios's replies
     (`at = created_at` = the instant of this write, G16), then the counts of the thread. Returns
     the state written, or None when a gesture changed the state first (nothing is stored). A
-    row already stored in the thread rolls everything back, then `admitted → unknown`
+    `current` is the code of an `unknown` message being read back (`unknown → cancelled` is
+    admitted from `reply_timeout` only, spec §4.5, so any other code is a `ValueError`). A row
+    already stored in the thread rolls everything back, then `admitted → unknown`
     `foreign_rows`."""
     try:
-        if not _store_turn(session, message_id, expected, admission_id, done):
+        if not _store_turn(session, message_id, expected, admission_id, done, current):
             session.rollback()
             return None
         session.commit()
