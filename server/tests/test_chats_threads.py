@@ -154,9 +154,11 @@ def test_a_foreign_cursor_is_refused_without_echo(client, cursor):
 def current(client, chat) -> dict | None:
     res = client.get(f"/api/chats/{chat}")
     assert res.status_code == 200, res.text
-    assert res.json()["pending_actions"] == []
+    found = res.json()["current_outgoing"]
+    unknown = found is not None and found["state"] == "unknown"
+    assert res.json()["pending_actions"] == (["abandon"] if unknown else [])  # C22
     assert not any(name in res.json() for name in HIDDEN)
-    return res.json()["current_outgoing"]
+    return found
 
 
 def test_the_detail_names_the_current_outgoing_message(client):

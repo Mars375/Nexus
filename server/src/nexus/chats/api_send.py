@@ -1,10 +1,12 @@
-"""Write routes of the native chat (ADR-027; plan lot 2 PR 2, N3 to N12, N15, N18, N19).
+"""Write routes of the native chat (ADR-027; plan lot 2 PR 2, N3 to N12, N15, N18, N19; PR 3,
+G19).
 
 Same dependencies as the read router (humans only, `no-store`). Nothing here calls Hermes: a
 message is written `queued` and waits for the worker of PR 3 (none yet: it becomes `failed`
-`restart_not_sent` at the next start, N20). The order of the checks of a send is canonical (N3):
-form, thread, raw text, key, masked text, replay, channel, profile, turn, capacity, rate, then
-the confirmation of the masking, so Loïc never confirms a text refused afterwards.
+`restart_not_sent` at the next start, N20); Abandon only changes Nexus's own record. The order
+of the checks of a send is canonical (N3): form, thread, raw text, key, masked text, replay,
+channel, profile, turn, capacity, rate, then the confirmation of the masking, so Loïc never
+confirms a text refused afterwards.
 """
 
 from __future__ import annotations
@@ -14,9 +16,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from nexus.auth.deps import Authenticated
-from nexus.chats import api, compose, http, store
+from nexus.chats import api, compose, http, store, turns
 from nexus.chats import settings as chat_settings
-from nexus.chats.models import ChatThread
+from nexus.chats.models import ChatMessage, ChatThread
 from nexus.chats.schemas import ChatDeleteIn, ChatIn, ChatMessageIn, ChatMessageOut, ChatThreadOut
 from nexus.clock import now
 from nexus.config import Settings
@@ -93,6 +95,28 @@ def create_task_from_chat_message(chat_msg_ref: str, body: to_task.MessageTaskIn
         except to_task.MessageGone:
             raise http.message_not_found() from None
         return tasks_api.to_out(session, task)
+
+
+@router.post("/chats/messages/{chat_msg_ref}/abandon")
+def abandon_message(chat_msg_ref: str, session: SessionDep, actor: ActorDep) -> ChatMessageOut:
+    """Stop waiting for an outgoing message in an unknown state (G19): Nexus's record only, its
+    thread is free again; Hermes is never called, the channel on or off. A body is ignored.
+    Again on an abandoned message: the same answer (idempotent)."""
+    message_id = http.parse_chat_message_ref(chat_msg_ref)
+    if message_id is None:
+        raise http.message_not_found()
+    with http.db_errors("abandon"):
+        moved = turns.abandon(session, message_id)
+        # Read after the write, never before: what won if the guarded UPDATE matched nothing.
+        found = session.get(ChatMessage, message_id, populate_existing=True)
+        if found is None:
+            raise http.message_not_found()
+        if not moved and (found.direction, found.state) != ("out", "abandoned"):
+            raise http.refused(409, "wrong_state",
+                               "message : ce geste n'est pas permis dans son état actuel")
+    if moved:
+        log.info("chat : message nx-chatmsg-%d abandonné par %s", message_id, actor)
+    return api.message_out(found, now())
 
 
 @router.post("/chats/{chat_ref}/messages", status_code=202)

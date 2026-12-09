@@ -30,6 +30,7 @@ from nexus.chats import api as chats_api
 from nexus.chats import api_send as chats_api_send
 from nexus.chats import channel as chats_channel
 from nexus.chats import store as chats_store
+from nexus.chats import turns as chats_turns
 from nexus.clock import now
 from nexus.config import Settings
 from nexus.conversations import api as conversations_api
@@ -145,6 +146,8 @@ def create_app(
             supervisor.mark_lost(app.state.sessionmaker)
             # Chat messages still queued never left: failed, before the first request (N20).
             chats_store.mark_restart(app.state.sessionmaker)
+            # Messages being sent may have left: unknown, never sent again (G17).
+            chats_turns.restart_in_flight(app.state.sessionmaker)
             tasks = [
                 asyncio.create_task(backup_loop()),
                 asyncio.create_task(nodes_loop(app, first_read)),

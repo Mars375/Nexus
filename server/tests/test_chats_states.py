@@ -35,11 +35,13 @@ def test_other_states_have_no_gesture(state):
     assert states.actions_for(state, "reply_timeout") == ()
 
 
-def test_nothing_is_served_while_no_gesture_route_exists():
-    assert states.AVAILABLE_ACTIONS == frozenset()
+def test_only_abandon_is_served_until_pr_4():
+    # Case 46 updated (C22): the route `abandon` exists since PR 3; the other gestures come
+    # with PR 4 and are never offered before.
+    assert states.AVAILABLE_ACTIONS == frozenset({"abandon"})
     for state in STATES:
         for code in UNKNOWN:
-            assert states.served(state, code) == []
+            assert states.served(state, code) == (["abandon"] if state == "unknown" else [])
 
 
 def test_served_keeps_the_order_and_filters(monkeypatch):
