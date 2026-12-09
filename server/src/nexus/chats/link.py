@@ -10,6 +10,7 @@ Nothing received is logged here; every failure is a `GatewayError` with a fixed 
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -23,12 +24,19 @@ from nexus.chats import gateway_shapes as shapes
 from nexus.chats.gateway_cli import GatewayError
 from nexus.chats.gateway_client import Connection, RpcRefused, connect
 from nexus.clock import now as paris_now
+from nexus.conversations import refs
+
+log = logging.getLogger("nexus.chats")
 
 T = TypeVar("T")
 
 
 class Stopping(Exception):
     """The worker is stopping: no new write starts."""
+
+
+class Expired(Exception):
+    """The caller's bound passed between two steps: no new exchange starts."""
 
 
 class Clock:
@@ -74,15 +82,30 @@ class Db:
         return True
 
 
+def _ignore(_code: str | None) -> None:
+    return None
+
+
 @dataclass
 class Env:
     """What a sender or a waiter needs: `attach(settings)` runs the CLI (blocking, so in a
-    thread, never under the SQLite lock)."""
+    thread, never under the SQLite lock). `observe(code)` tells the channel state what the
+    opening of a connection met (None: it worked); it never blocks."""
 
     db: Db
     settings: object
     attach: Callable
     clock: Clock
+    observe: Callable[[str | None], None] = _ignore
+
+
+_NOTED = frozenset({"failed", "failed_after_submit", "unknown"})
+
+
+def note_state(message_id: int, state: str | None, code: str | None) -> None:
+    """The fixed log line of a message that ended `failed` or `unknown` (G27)."""
+    if state in _NOTED:
+        log.info("chat : %s → %s (%s)", refs.chat_message_ref(message_id), state, code)
 
 
 @dataclass
@@ -97,10 +120,17 @@ class Link:
         await self.conn.close()
 
 
-async def open_link(env: Env) -> Link:
-    """`attach`, connection and `runtime.describe`: `GatewayError` with a fixed code otherwise."""
+async def open_link(env: Env, expired: Callable[[], bool] | None = None) -> Link:
+    """`attach`, connection and `runtime.describe`: `GatewayError` with a fixed code otherwise.
+    `expired()` is asked after `attach` and after the connection: when true, the next step does
+    not start (`Expired`, the socket closed)."""
     attach = await asyncio.to_thread(env.attach, env.settings)
+    if expired is not None and expired():
+        raise Expired
     conn = await connect(attach)
+    if expired is not None and expired():
+        await conn.close()
+        raise Expired
     described, refused = None, False
     try:
         described = await shapes.describe(conn, attach.profile_id)
