@@ -15,11 +15,12 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from chats_support import new_thread, seed_out, thread_id
+from chats_support import new_thread, scalar, seed_out, thread_id
 from gateway_support import HOME, FakeGateway, ticket
 from sqlalchemy import text
 
 from nexus.chats.link import Clock, Db, Env
+from nexus.chats.waiter import Waiter
 
 SID = "20261208_101500_a1b2c3"
 AID = "adm-1"
@@ -163,3 +164,38 @@ class Rig:
 
     def methods(self) -> list[str]:
         return self.gateway.sent_methods()
+
+
+START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
+
+
+def drive(client, settings, sim, mid, scenario=None, *, clock=None, attach_errors=(),
+          **gateway):
+    """Run one waiter to its end (10 s at most); `scenario(rig, task)` runs beside it."""
+    async def main() -> Rig:
+        async with Rig(client, settings, sim, **gateway) as rig:
+            rig.attach_errors = list(attach_errors)
+            task = asyncio.create_task(Waiter(rig.env(clock), mid).run())
+            side = asyncio.create_task(scenario(rig, task)) if scenario else None
+            await asyncio.wait_for(task, 10)
+            if side is not None:
+                await side
+            return rig
+    return asyncio.run(main())
+
+
+def state(client, mid) -> tuple:
+    return (scalar(client, "SELECT state FROM chat_messages WHERE id = :i", i=mid),
+            scalar(client, "SELECT state_code FROM chat_messages WHERE id = :i", i=mid))
+
+
+def inbound(client) -> int:
+    return scalar(client, "SELECT count(*) FROM chat_messages WHERE direction = 'in'")
+
+
+def expire_after(sim, clock, polls=2):
+    async def scenario(_rig, _task):
+        while sim.polls < polls:
+            await asyncio.sleep(0.01)
+        clock.at = START + timedelta(minutes=2)
+    return scenario

@@ -118,7 +118,7 @@ class Waiter:
                 if self.link is None:
                     await clock.sleep(min(RECEIPT_SECONDS, left))
                     continue
-            if await self._poll(row, left):
+            if await self._poll(row):
                 return
 
     def _left(self, row: Watched) -> float:
@@ -142,12 +142,20 @@ class Waiter:
             self._refused += link.conn.refused_questions
             await link.close()
 
-    async def _poll(self, row: Watched, left: float) -> bool:
-        """Listen, then read the receipt once; True when the wait is over."""
+    async def _poll(self, row: Watched) -> bool:
+        """Listen, then read the receipt once; True when the wait is over. The remaining time is
+        read again before each step: a reconnection or the idle may have used it up."""
         link = self.link
         received, cut = None, False
+        left = self._left(row)
+        if left <= 0:
+            await self._unknown(row, "reply_timeout")
+            return True
         try:
             await link.conn.idle(min(RECEIPT_SECONDS, left))
+            if self._left(row) <= 0:  # no receipt for an answer nobody will take
+                await self._unknown(row, "reply_timeout")
+                return True
             received = await shapes.receipt(link.conn, link.opened.live_id, row.admission_id)
         except GatewayError:
             cut = True
@@ -202,9 +210,17 @@ class Waiter:
             return True
         done = (Conclusion("unknown", "foreign_rows", None, ()) if pages is None
                 else conclude(received, attribute(pages, row.body)))
-        state = await self.env.db.run(lambda s: turns.settle(
-            s, self.message_id, "admitted", row.admission_id, done))
-        self._note(state, done.code if state == done.state else "foreign_rows")
+        def write(session: Session) -> tuple[str | None, str | None]:
+            # The last look at the deadline, under the lock: the wait for it may have been long.
+            if self._left(row) <= 0:
+                late = turns.wait_unknown(session, self.message_id, row.admission_id,
+                                          "reply_timeout")
+                return ("unknown" if late else None), "reply_timeout"
+            state = turns.settle(session, self.message_id, "admitted", row.admission_id, done)
+            return state, done.code if state == done.state else "foreign_rows"
+
+        state, code = await self.env.db.run(write)
+        self._note(state, code)
         return True
 
     async def _release(self) -> None:

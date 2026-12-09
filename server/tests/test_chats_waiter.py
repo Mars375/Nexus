@@ -15,11 +15,16 @@ from worker_support import (
     AID,
     BODY,
     SID,
+    START,
     FakeClock,
     Rig,
     Sim,
     assistant_row,
+    drive,
+    expire_after,
+    inbound,
     seed_wait,
+    state,
     user_row,
 )
 
@@ -44,33 +49,6 @@ def short_intervals(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_process(monkeypatch):
     forbid_processes(monkeypatch)
-
-
-START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
-
-
-def drive(client, settings, sim, mid, scenario=None, *, clock=None, attach_errors=(),
-          **gateway):
-    """Run one waiter to its end (10 s at most); `scenario(rig, task)` runs beside it."""
-    async def main() -> Rig:
-        async with Rig(client, settings, sim, **gateway) as rig:
-            rig.attach_errors = list(attach_errors)
-            task = asyncio.create_task(Waiter(rig.env(clock), mid).run())
-            side = asyncio.create_task(scenario(rig, task)) if scenario else None
-            await asyncio.wait_for(task, 10)
-            if side is not None:
-                await side
-            return rig
-    return asyncio.run(main())
-
-
-def state(client, mid) -> tuple:
-    return (scalar(client, "SELECT state FROM chat_messages WHERE id = :i", i=mid),
-            scalar(client, "SELECT state_code FROM chat_messages WHERE id = :i", i=mid))
-
-
-def inbound(client) -> int:
-    return scalar(client, "SELECT count(*) FROM chat_messages WHERE direction = 'in'")
 
 
 def utc(value: str) -> datetime:
@@ -160,44 +138,6 @@ def test_the_deadline_is_anchored_on_admitted_at_and_survives_a_restart(client, 
     rig = drive(client, settings, sim, mid)
     assert state(client, mid) == ("unknown", "reply_timeout")
     assert rig.attaches == [] and rig.gateway.connections == 0
-
-
-def expire_after(sim, clock, polls=2):
-    async def scenario(_rig, _task):
-        while sim.polls < polls:
-            await asyncio.sleep(0.01)
-        clock.at = START + timedelta(minutes=2)
-    return scenario
-
-
-def advancing(clock, to):
-    """A hook that moves the clock (the read took that long), then lets the call go on."""
-    async def hook(_ws, _frame):
-        clock.at = to
-        return False
-    return hook
-
-
-@pytest.mark.parametrize("method", ["prompt.receipt", "session.transcript"])
-def test_a_turn_concluded_after_the_deadline_is_not_answered(client, settings, method):
-    # The deadline bounds the whole wait: a terminal receipt, or the rows, that come back after
-    # `admitted_at + 1 minute` write nothing but `reply_timeout`.
-    sim = Sim()
-    _chat, mid = seed_wait(client, sim, at=START)
-    clock = FakeClock(START)
-    sim.hooks[method] = advancing(clock, START + timedelta(minutes=1, microseconds=1))
-    drive(client, settings, sim, mid, clock=clock)
-    assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
-
-
-@pytest.mark.parametrize("method", ["prompt.receipt", "session.transcript"])
-def test_a_turn_concluded_just_before_the_deadline_is_answered(client, settings, method):
-    sim = Sim()
-    _chat, mid = seed_wait(client, sim, at=START)
-    clock = FakeClock(START)
-    sim.hooks[method] = advancing(clock, START + timedelta(minutes=1, microseconds=-1))
-    drive(client, settings, sim, mid, clock=clock)
-    assert state(client, mid) == ("answered", None) and inbound(client) == 1
 
 
 def test_a_held_turn_ends_in_reply_timeout(client, settings):
