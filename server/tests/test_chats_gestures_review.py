@@ -201,7 +201,7 @@ def test_a_failure_after_a_commit_is_answered_with_the_commit(client, settings, 
 # --- a write that fails while the worker stops -----------------------------------------------
 
 
-def stopped_write(client, settings, monkeypatch, *, effect: bool):
+def stopped_write(client, settings, monkeypatch, *, effect: bool, opened: bool = False):
     inside, release = threading.Event(), threading.Event()
 
     def work(_session):
@@ -210,12 +210,15 @@ def stopped_write(client, settings, monkeypatch, *, effect: bool):
         raise RuntimeError("write failed")
 
     async def body(gesture):
+        if opened:
+            await gesture.open(SID)
         if effect:
             gesture.effect(UNKNOWN)
         await gesture.write(work, lambda _r: DONE)
 
     probe(monkeypatch, body)
     outcome = []
+    methods = []
 
     async def scenario(h):
         task = asyncio.create_task(h.worker.gesture(1, "probe"))
@@ -228,9 +231,10 @@ def stopped_write(client, settings, monkeypatch, *, effect: bool):
         except BaseException as error:  # noqa: BLE001
             outcome.append(error)
         await stopping
+        methods.extend(h.methods())
 
     run(client, settings, Sim(), scenario)
-    return outcome[0]
+    return outcome[0] if not opened else (outcome[0], methods)
 
 
 def test_a_write_that_fails_after_an_effect_while_stopping_is_a_202(
@@ -511,3 +515,11 @@ def test_a_write_that_fails_without_a_confirmed_effect_lets_the_error_rise(
     found = broken_first_write(client, settings, monkeypatch, confirmed=confirmed,
                                effect=effect)
     assert isinstance(found, RuntimeError)
+
+
+@pytest.mark.parametrize("effect", [False, True])
+def test_a_write_that_fails_while_stopping_closes_the_socket_without_detach(
+        client, settings, monkeypatch, effect):
+    found, methods = stopped_write(client, settings, monkeypatch, effect=effect, opened=True)
+    assert (isinstance(found, RuntimeError)) is (not effect)
+    assert "session.detach" not in methods  # cancelled: the socket is closed, nothing is sent

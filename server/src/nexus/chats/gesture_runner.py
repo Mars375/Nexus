@@ -166,7 +166,7 @@ class Run:
             except asyncio.CancelledError:
                 if task.cancelled():
                     raise
-                cancelled = True  # the thread is not interrupted: wait for what it did
+                cancelled = self.cancelled = True  # the thread goes on: wait for what it did
             except Exception as error:
                 if not cancelled or not (self.progress.done or self.progress.known):
                     raise
