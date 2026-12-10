@@ -7,7 +7,7 @@ contract is `GatewayError("gateway_protocol")` unless a narrower code is named; 
 value is ever put in an exception. Ids of sessions, admissions and subscriptions are kept in
 memory for the call that needs them, out of every `repr` (G27: never logged).
 
-`interrupt` and `resolve_unknown` are in `ALLOWED` but their envelopes come with PR 4.
+`interrupt` and `resolve_unknown` (PR 4, H9) send exactly the keys Hermes accepts and nothing else.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from nexus.chats.gateway_client import RpcRefused
 SOURCE = "tui"
 CAPABILITIES = ("durable-admission-v1", "session-transcript-v1")
 STATUSES = frozenset({"queued", "started", "unknown", "terminal"})
+EXECUTION_STATES = frozenset({"idle", "running", "waiting", "unknown", "terminal"})
 STORED_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,127}")  # P7 of lot 1
 ADMISSION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 LIVE_ID_MAX = 256  # a live session id or a subscription id, kept in memory only
@@ -64,6 +65,13 @@ class Receipt:
     status: str
     outcome: str | None
     execution_generation: int | None
+
+
+@dataclass(frozen=True)
+class Handle:
+    """What `session.interrupt` says of the session once interrupted."""
+
+    execution_state: str
 
 
 @dataclass(frozen=True)
@@ -174,9 +182,8 @@ async def submit(conn, live_id: str, text: str, message_id: int) -> Admission | 
     return Admission(admission_id=admission, status=status, outcome=outcome)
 
 
-async def receipt(conn, live_id: str, admission_id: str) -> Receipt:
-    result = _dict(await conn.call("prompt.receipt", {
-        "session_id": live_id, "admission_id": admission_id, "include_result": False}))
+def _receipt(result: object) -> Receipt:
+    result = _dict(result)
     status, outcome = result.get("status"), result.get("outcome")
     generation = result.get("execution_generation")
     if not (isinstance(status, str) and status in STATUSES):
@@ -186,6 +193,36 @@ async def receipt(conn, live_id: str, admission_id: str) -> Receipt:
     if generation is not None and type(generation) is not int:
         raise _fail()
     return Receipt(status=status, outcome=outcome, execution_generation=generation)
+
+
+async def receipt(conn, live_id: str, admission_id: str) -> Receipt:
+    return _receipt(await conn.call("prompt.receipt", {
+        "session_id": live_id, "admission_id": admission_id, "include_result": False}))
+
+
+def _generation(value: object) -> int:
+    if type(value) is not int:  # `bool` is an `int`: `True` is not a generation
+        raise ValueError("génération invalide")
+    return value
+
+
+async def interrupt(conn, live_id: str, generation: int) -> Handle:
+    """`session.interrupt` for the turn of this generation only; a refusal (`stale_generation`
+    among them) is left to the caller."""
+    params = {"session_id": live_id, "execution_generation": _generation(generation)}
+    state = _dict(await conn.call("session.interrupt", params)).get("execution_state")
+    if not (isinstance(state, str) and state in EXECUTION_STATES):
+        raise _fail()
+    return Handle(execution_state=state)
+
+
+async def resolve_unknown(conn, live_id: str, admission_id: str, generation: int) -> Receipt:
+    """`prompt.resolve_unknown`: Hermes refuses any other key; a refusal is left to the caller."""
+    if not (isinstance(admission_id, str) and ADMISSION_ID.fullmatch(admission_id)):
+        raise ValueError("admission invalide")
+    return _receipt(await conn.call("prompt.resolve_unknown", {
+        "session_id": live_id, "admission_id": admission_id,
+        "execution_generation": _generation(generation)}))
 
 
 def transcript_params(live_id: str, cursor: str | None) -> dict:
