@@ -12,8 +12,8 @@ from readback_support import MAX_MINUTES, attempt, minutes, settings_of
 from sender_support import VirtualClock
 from worker_support import START, Sim, inbound, seed_wait, state
 
+from nexus.chats import gateway_cli, states, turns, waiter
 from nexus.chats import gesture_runner as runner
-from nexus.chats import states, turns, waiter
 from nexus.chats.gesture_runner import Outcome
 
 
@@ -145,7 +145,8 @@ def test_a_turn_still_going_resumes_the_wait_on_the_same_connection(client, sett
         seen["state"] = state(client, mid)
         sim.receipts = [{"status": "terminal", "outcome": "completed"}]  # then the turn ends
         await until(lambda: state(client, mid) == ("answered", None), "the answer is stored")
-        seen["after"] = (h.worker.deadlines, len(h.rig.attaches), inbound(client))
+        await h.worker.join()  # the cleanup of the wait ends before anything is read
+        seen["after"] = (dict(h.worker.deadlines), len(h.rig.attaches), inbound(client))
 
     run(client, settings, sim, scenario, clock=clock)
     assert seen["out"] == Outcome("admitted", None, wrote=True)
@@ -400,3 +401,36 @@ def test_a_wait_refused_by_the_write_gives_everything_back(client, settings, mon
     run(client, settings, sim, scenario)
     assert box["out"] == Outcome("abandoned", "reply_timeout")  # what won is what is said
     assert state(client, mid)[0] == "abandoned"
+
+
+# --- the state of the channel: what the opening of the connection met (spec §4.8) ------------
+
+
+def test_the_opening_of_a_readback_tells_the_channel_state(client, settings):
+    sim = Sim()
+    mid = seeded(client, sim)
+    observed = []
+
+    async def scenario(h):
+        h.rig.attach_errors = [gateway_cli.GatewayError("gateway_down")]
+        failed = await attempt(h.worker, mid)
+        assert (failed.status, failed.code) == (503, "gateway_down")
+        assert observed == ["gateway_down"]
+        assert (await attempt(h.worker, mid)).state == "answered"
+        assert observed == ["gateway_down", None]
+
+    run(client, settings, sim, scenario, observe=observed.append)
+
+
+def test_a_session_resume_refused_after_the_opening_is_not_a_channel_failure(client, settings):
+    sim = Sim()
+    sim.refuse["session.resume"] = "unknown_session"
+    mid = seeded(client, sim)
+    observed = []
+
+    async def scenario(h):
+        error = await attempt(h.worker, mid)
+        assert (error.status, error.code) == (503, "gateway_session_id")
+
+    run(client, settings, sim, scenario, observe=observed.append)
+    assert observed == [None]  # the connection opened: only that is told

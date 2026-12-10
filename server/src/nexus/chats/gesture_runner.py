@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 from nexus.chats import gateway_shapes as shapes
 from nexus.chats.gateway_cli import BEFORE_FRAME, GatewayError
 from nexus.chats.gateway_client import RpcRefused
-from nexus.chats.link import Link, Stopping, resume_link
+from nexus.chats.link import Link, Stopping, open_link
 
 if TYPE_CHECKING:
     from nexus.chats.loop import ChatWorker
@@ -146,8 +146,25 @@ class Run:
         """A connection attached to the session (`session.resume`, no history); kept by the run
         until `handoff`."""
         async with self.exchange():
-            self.link = await resume_link(self.env, stored_id)
-        return self.link
+            link = await self._connect()
+            try:
+                link.opened = await shapes.resume(link.conn, stored_id)
+            except BaseException:
+                await link.close()  # a refused resume is not a failure of the opening
+                raise
+            self.link = link
+        return link
+
+    async def _connect(self) -> Link:
+        """The opening only (`attach`, connection, `describe`): its issue goes to the state of
+        the channel, like the sender's (spec §4.8); a later refusal does not."""
+        try:
+            link = await open_link(self.env)
+        except GatewayError as error:
+            self.env.observe(error.code)
+            raise
+        self.env.observe(None)
+        return link
 
     def effect(self, known: Outcome) -> None:
         """Called right before a frame with effect: from here a cut is a 202 with `known`."""
