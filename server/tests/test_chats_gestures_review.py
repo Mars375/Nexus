@@ -334,3 +334,56 @@ def test_a_stop_cancelled_twice_lets_the_gestures_finish_their_cleanup(client, s
         await failure(task)
 
     run(client, settings, Sim(), scenario)
+
+
+# --- the hand-off of the connection ----------------------------------------------------------
+
+
+def test_a_handed_off_connection_is_neither_detached_nor_closed_by_the_gesture(
+        client, settings, monkeypatch):
+    kept = []
+
+    async def body(gesture):
+        await gesture.open(SID)
+        kept.append(gesture.handoff())
+        assert gesture.link is None
+        return UNKNOWN
+
+    probe(monkeypatch, body)
+
+    async def scenario(h):
+        assert await h.worker.gesture(1, "probe") == UNKNOWN
+        await asyncio.sleep(0.1)  # a socket the gesture closed would be seen closed by now
+        assert h.open_connections() == 1  # read while the fake server is alive
+        assert "session.detach" not in h.methods()
+        await kept[0].close()  # the new owner closes it
+        await settled(h)
+
+    run(client, settings, Sim(), scenario)
+
+
+def test_handoff_without_a_connection_or_twice_is_a_programming_error(client, settings,
+                                                                      monkeypatch):
+    seen = []
+
+    async def body(gesture):
+        with pytest.raises(ValueError):
+            gesture.handoff()  # before `open`
+        await gesture.open(SID)
+        gesture.handoff()
+        with pytest.raises(ValueError):
+            gesture.handoff()  # the link is gone already
+        seen.append(1)
+        return UNKNOWN
+
+    probe(monkeypatch, body)
+
+    async def scenario(h):
+        await h.worker.gesture(1, "probe")
+        assert seen == [1]
+        # the connection left the run; this test closes the sockets it opened
+        for ws in list(h.gateway.live):
+            await ws.close()
+        await settled(h)
+
+    run(client, settings, Sim(), scenario)
