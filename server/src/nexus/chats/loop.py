@@ -29,15 +29,16 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from nexus.chats import gateway_cli, gesture_runner
+from nexus.chats import gateway_cli, gesture_runner, gestures  # noqa: F401 - registers the bodies
+from nexus.chats.capacity import CAPACITY, Attaching, Slots  # noqa: F401 - re-exported
 from nexus.chats.link import Clock, Db, Env, Link, Stopping
 from nexus.chats.models import ChatMessage
 from nexus.chats.sender import Sender
-from nexus.chats.store import CAPACITY
 from nexus.chats.waiter import Waiter
 
 log = logging.getLogger("nexus.chats")
@@ -63,57 +64,6 @@ def admitted_ids(session: Session) -> list[int]:
     return _ids(session, "admitted")
 
 
-class Slots:
-    """The connections of wait: `size` at most, taken and given back on the event loop."""
-
-    def __init__(self, size: int = CAPACITY) -> None:
-        self.size = size
-        self.free = size
-
-    def take(self) -> bool:
-        if self.free == 0:
-            return False
-        self.free -= 1
-        return True
-
-    def release(self) -> None:
-        if self.free >= self.size:
-            raise ValueError("emplacement rendu deux fois")
-        self.free += 1
-
-
-class Attaching:
-    """The `attach` calls in their threads: `stop` closes the door, then waits for the end of
-    those that started (a task cancelled on the event loop does not stop its thread)."""
-
-    def __init__(self) -> None:
-        self._cond = threading.Condition()
-        self._running = 0
-        self._closed = False
-
-    def enter(self) -> bool:
-        with self._cond:
-            if self._closed:
-                return False
-            self._running += 1
-            return True
-
-    def leave(self) -> None:
-        with self._cond:
-            self._running -= 1
-            self._cond.notify_all()
-
-    def close(self) -> None:
-        """Shut the door now, without waiting: no `attach` starts after this."""
-        with self._cond:
-            self._closed = True
-
-    def close_and_wait(self, timeout: float) -> bool:
-        with self._cond:
-            self._closed = True
-            return self._cond.wait_for(lambda: self._running == 0, timeout)
-
-
 def _log_failure(error: BaseException) -> None:
     log.error("chat : passe du travailleur échouée (%s)", type(error).__name__)
 
@@ -135,6 +85,10 @@ class ChatWorker:
         self.sender = Sender(self.env)
         self._waits: dict[int, asyncio.Task] = {}
         self._owned: dict[int, Link] = {}  # the connection of each wait, until it ends
+        # Messages a gesture is about to give a wait: `_resume` opens none for them (H8).
+        self._claimed: set[int] = set()
+        # The floor of the deadline of a wait a gesture resumed: UTC instants, memory only (H7).
+        self.deadlines: dict[int, datetime] = {}
         self._retry_at: dict[int, float] = {}
         self._refused: set[int] = set()  # queued messages that found no free slot
         self._task: asyncio.Task | None = None
@@ -195,7 +149,8 @@ class ChatWorker:
         """A wait for each `admitted` message that has none, as far as the slots go (G26)."""
         monotonic = self.env.clock.monotonic()
         for message_id in await self.db.run(admitted_ids):
-            if message_id in self._waits or self._retry_at.get(message_id, 0.0) > monotonic:
+            if (message_id in self._waits or message_id in self._claimed
+                    or self._retry_at.get(message_id, 0.0) > monotonic):
                 continue
             if not self.slots.take():
                 return
@@ -301,12 +256,46 @@ class ChatWorker:
             if error is not None and not isinstance(error, gesture_runner.GestureError):
                 _log_gesture_failure(error)
 
+    def claim(self, message_id: int, floor: datetime) -> bool:
+        """For a gesture about to resume the wait of a message (H7, H8): a slot and the
+        reservation, before the write, so that `_resume` opens no second wait; `floor` is the
+        deadline floor of that wait. False when no slot is free; `GestureError` when the message
+        already has a wait or a reservation."""
+        if message_id in self._waits or message_id in self._claimed:
+            raise gesture_runner.pending()
+        if not self.slots.take():
+            return False
+        self._claimed.add(message_id)
+        self.deadlines[message_id] = floor
+        return True
+
+    def unclaim(self, message_id: int) -> None:
+        """The reservation and its slot given back (the write was refused, or failed)."""
+        if message_id in self._claimed:
+            self._claimed.discard(message_id)
+            self.deadlines.pop(message_id, None)
+            self.slots.release()
+
+    def adopt(self, message_id: int, link: Link) -> bool:
+        """The connection of a gesture becomes the wait of its message: the slot passes to it.
+        False once `stop` began (reservation and slot given back; the caller closes the link
+        without a `detach`). Synchronous: `stop` sees the wait or the refusal, never between."""
+        if message_id not in self._claimed:
+            raise ValueError("aucune réservation")
+        if self._stopped:
+            self.unclaim(message_id)
+            return False
+        self._claimed.discard(message_id)
+        self._spawn(message_id, link)
+        return True
+
     # --- the waits ----------------------------------------------------------------------------
 
     def _spawn(self, message_id: int, link: Link | None) -> None:
         if link is not None:
             self._owned[message_id] = link
-        task = asyncio.create_task(Waiter(self.env, message_id, link).run())
+        waiter = Waiter(self.env, message_id, link, self.deadlines.get(message_id))
+        task = asyncio.create_task(waiter.run())
         self._waits[message_id] = task
         task.add_done_callback(lambda done: self._ended(message_id, done))
 
@@ -316,8 +305,10 @@ class ChatWorker:
         self._owned.pop(message_id, None)
         self.slots.release()
         if not task.cancelled() and task.exception() is not None:
-            _log_failure(task.exception())
+            _log_failure(task.exception())  # the wait is resumed: its floor stays
             self._retry_at[message_id] = self.env.clock.monotonic() + RETRY_SECONDS
+        elif not task.cancelled():
+            self.deadlines.pop(message_id, None)  # ended for good
 
     # --- the shutdown -------------------------------------------------------------------------
 

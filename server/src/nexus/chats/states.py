@@ -1,19 +1,18 @@
 """Gestures on an outgoing message of the native chat (spec lot 2 §7.2; plan PR 2, N13). Pure.
 
 `actions_for` is the table of §7.2; `served` filters it by `AVAILABLE_ACTIONS`, the gestures
-whose route exists in this build: `abandon` since PR 3 (G19), `retry` since PR 4a, the rest
-with the next PRs of PR 4, so the interface never offers a gesture it cannot perform. The
-transitions are in `transitions`.
+whose route exists in this build: `abandon` since PR 3 (G19), `retry` since PR 4a, `readback`
+since PR 4b, the rest with the next PR of PR 4, so the interface never offers a gesture it
+cannot perform. The transitions are in `transitions`.
 """
 
 from __future__ import annotations
 
 # The order the interface shows them in (§7.2).
 ACTIONS = ("retry", "readback", "stop", "resolve_lost", "abandon")
-READBACK_CODES = frozenset({
-    "reply_timeout", "submit_lost", "restart_in_flight", "foreign_rows", "gateway_refused",
-})
-AVAILABLE_ACTIONS: frozenset[str] = frozenset({"abandon", "retry"})
+# Only the codes that hold an admission can be read back (H6): without one no read finds the turn.
+READBACK_CODES = frozenset({"reply_timeout", "foreign_rows"})
+AVAILABLE_ACTIONS: frozenset[str] = frozenset({"abandon", "retry", "readback"})
 
 
 def actions_for(state: str, code: str | None) -> tuple[str, ...]:

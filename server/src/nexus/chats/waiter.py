@@ -70,12 +70,15 @@ def read_watched(session: Session, message_id: int) -> Watched | None:
 
 class Waiter:
     """`run` ends when the message is settled, handed to a gesture, or the task is cancelled.
-    `link` is the connection of the send (already attached), or None: it then connects."""
+    `link` is the connection of the send (already attached), or None: it then connects.
+    `floor`: the deadline of a wait resumed by a readback, if later than the persistent one."""
 
-    def __init__(self, env: Env, message_id: int, link: Link | None = None) -> None:
+    def __init__(self, env: Env, message_id: int, link: Link | None = None,
+                 floor: datetime | None = None) -> None:
         self.env = env
         self.message_id = message_id
         self.link = link
+        self.floor = floor  # a wait resumed by a gesture is never shorter than this instant
         self._refused = 0  # questions of the server answered `-32601`, over every connection
         self._cancelled = False
 
@@ -126,6 +129,8 @@ class Waiter:
         """Seconds to the deadline, from the persistent instant (UTC, never wall-clock time)."""
         minutes = self.env.settings.chats.reply_max_minutes
         deadline = row.admitted_at.astimezone(UTC) + timedelta(minutes=minutes)
+        if self.floor is not None:  # H7: the instant of the readback + the maximum, in memory
+            deadline = max(deadline, self.floor)
         return (deadline - self.env.clock.now()).total_seconds()
 
     async def _reconnect(self, row: Watched) -> None:

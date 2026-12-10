@@ -201,10 +201,11 @@ def settle(session: Session, message_id: int, expected: str, admission_id: str,
     """The final write of a turn, all or nothing (§5): the outgoing message, Helios's replies
     (`at = created_at` = the instant of this write, G16), then the counts of the thread. Returns
     the state written, or None when a gesture changed the state first (nothing is stored). A
-    `current` is the code of an `unknown` message being read back (`unknown → cancelled` is
-    admitted from `reply_timeout` only, spec §4.5, so any other code is a `ValueError`). A row
-    already stored in the thread rolls everything back, then `admitted → unknown`
-    `foreign_rows`."""
+    `current` is the code of an `unknown` message being read back; the table says which codes
+    may be settled from (H4). A row already stored in the thread rolls everything back, then
+    `admitted → unknown` `foreign_rows`; from `unknown`, per the code read: `foreign_rows`
+    (recoded, nothing if it is already) from `reply_timeout` or `foreign_rows`, `lost` (nothing
+    stored) from `turn_lost` (H7)."""
     try:
         if not _store_turn(session, message_id, expected, admission_id, done, current):
             session.rollback()
@@ -212,14 +213,46 @@ def settle(session: Session, message_id: int, expected: str, admission_id: str,
         session.commit()
     except IntegrityError:
         session.rollback()
-        if expected == "admitted" and wait_unknown(session, message_id, admission_id,
-                                                   "foreign_rows"):
-            return "unknown"
-        return None
+        return _after_clash(session, message_id, expected, admission_id, current)
     except SQLAlchemyError:
         session.rollback()
         raise
     return done.state
+
+
+def _after_clash(session: Session, message_id: int, expected: str, admission_id: str,
+                 current: str | None) -> str | None:
+    """What the final write becomes when a row of the turn is already stored (rolled back)."""
+    if expected == "admitted":
+        return "unknown" if wait_unknown(session, message_id, admission_id,
+                                         "foreign_rows") else None
+    if expected != "unknown":
+        return None
+    if current == "turn_lost":  # a closing: the turn is over, nothing of it is stored
+        return "lost" if _one(session, message_id, "unknown", "lost", None,
+                              _admitted_as(admission_id), current=current,
+                              settled_at=now()) else None
+    if current not in ("reply_timeout", "foreign_rows"):
+        raise ValueError("lecture d'un code sans admission")  # never reached: `check` first
+    if current == "foreign_rows":
+        return "unknown"  # already said so: nothing to write
+    return "unknown" if recode(session, message_id, admission_id, current,
+                               "foreign_rows") else None
+
+
+def resume_wait(session: Session, message_id: int, admission_id: str, current: str) -> bool:
+    """`unknown → admitted` for a readback that found the turn still going (H7): the wait is
+    resumed. `admitted_at` is kept (audit); only the admission and the code read are required."""
+    return _one(session, message_id, "unknown", "admitted", None, _admitted_as(admission_id),
+                current=current)
+
+
+def recode(session: Session, message_id: int, admission_id: str, current: str,
+           code: str) -> bool:
+    """`unknown → unknown` with another code (`turn_lost`, `foreign_rows`), for the admission and
+    the code read."""
+    return _one(session, message_id, "unknown", "unknown", code, _admitted_as(admission_id),
+                current=current)
 
 
 def abandon(session: Session, message_id: int) -> bool:

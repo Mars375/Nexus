@@ -129,9 +129,10 @@ class FakeClock(Clock):
 def seed_wait(client, sim: Sim, *, state: str = "admitted", body: str = BODY,
               ago: float = 0.0, replies: tuple[str, ...] = ("réponse",),
               before: tuple[dict, ...] = (), cursor_set: bool = True, at: datetime | None = None,
-              sid: str = SID) -> tuple[str, int]:
+              sid: str = SID, code: str | None = None) -> tuple[str, int]:
     """A thread with a Hermes session holding `before`, our user row and `replies`, and an
-    outgoing message in `state` (admitted `ago` seconds ago, or at the instant `at`)."""
+    outgoing message in `state` (admitted `ago` seconds ago, or at the instant `at`), with `code`
+    when it is `unknown`."""
     from nexus.clock import now
 
     chat = new_thread(client)
@@ -140,7 +141,7 @@ def seed_wait(client, sim: Sim, *, state: str = "admitted", body: str = BODY,
     sim.sessions[sid] = rows
     admitted = at or now() - timedelta(seconds=ago)
     extra = {"admission_id": AID, "admitted_at": admitted, "submitted_at": admitted}
-    mid = seed_out(client, chat, state, body=body, **extra)
+    mid = seed_out(client, chat, state, body=body, code=code, **extra)
     cursor = str(len(before)) if cursor_set else None
     with client.app.state.sessionmaker.begin() as session:
         session.execute(text(

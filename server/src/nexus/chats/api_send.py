@@ -12,6 +12,8 @@ confirms a text refused afterwards.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -106,16 +108,34 @@ def create_task_from_chat_message(chat_msg_ref: str, body: to_task.MessageTaskIn
         return tasks_api.to_out(session, task)
 
 
+@contextmanager
+def _gesture_guard(worker, message_id: int) -> Iterator[None]:
+    """The guard of the gestures of a message, taken at once or refused; no worker (channel
+    off), no gesture can run: no guard."""
+    if worker is None:
+        yield
+        return
+    with worker.hold(message_id, remote=False) as taken:
+        if not taken:
+            raise http.refused(409, "gesture_pending",
+                               "message : un geste est déjà en cours ; réessaie dans un instant")
+        yield
+
+
 @router.post("/chats/messages/{chat_msg_ref}/abandon")
-def abandon_message(chat_msg_ref: str, session: SessionDep, actor: ActorDep) -> ChatMessageOut:
+def abandon_message(chat_msg_ref: str, request: Request, session: SessionDep,
+                    actor: ActorDep) -> ChatMessageOut:
     """Stop waiting for an outgoing message in an unknown state (G19): Nexus's record only, its
     thread is free again; Hermes is never called, the channel on or off. A body is ignored.
-    Again on an abandoned message: the same answer (idempotent)."""
+    Again on an abandoned message: the same answer (idempotent). With a chat worker, under the
+    guard of the gestures of the message (H14): a gesture in flight gives 409 `gesture_pending`,
+    nothing written, and a gesture that comes meanwhile gets the same."""
     message_id = http.parse_chat_message_ref(chat_msg_ref)
     if message_id is None:
         raise http.message_not_found()
     with http.db_errors("abandon"):
-        moved = turns.abandon(session, message_id)
+        with _gesture_guard(request.app.state.chat_worker, message_id):
+            moved = turns.abandon(session, message_id)
         # Read after the write, never before: what won if the guarded UPDATE matched nothing.
         found = session.get(ChatMessage, message_id, populate_existing=True)
         if found is None:
