@@ -36,18 +36,27 @@ router = APIRouter(prefix="/api", tags=["chats"], dependencies=[
     *Authenticated, Depends(http.human_chat_actor), Depends(http.no_store)])
 
 
-def _channel_disabled() -> HTTPException:
+def channel_disabled() -> HTTPException:
     return http.refused(409, "channel_disabled",
                         "canal du chat éteint : ni nouvelle discussion ni envoi")
 
 
-def _served(settings: Settings, thread: ChatThread) -> bool:
+def served(settings: Settings, thread: ChatThread) -> bool:
     """Read at every request (N12): switching the channel off refuses the next send."""
     return (chat_settings.gateway_enabled(settings)
             and thread.agent in SERVED.get(thread.channel, frozenset()))
 
 
-def _refusal(refusal: store.Refusal) -> HTTPException:
+def check_profile(settings: Settings, thread: ChatThread) -> None:
+    """A thread begun under another Hermes profile is never continued (N11)."""
+    if (thread.hermes_session_id is not None
+            and thread.hermes_profile != settings.hermes_profile):
+        raise http.refused(409, "profile_changed",
+                           "profil Hermes changé depuis le début de cette discussion : "
+                           "ouvre une nouvelle discussion")
+
+
+def http_refusal(refusal: store.Refusal) -> HTTPException:
     return http.refused(refusal.status, refusal.code, refusal.message, refusal.headers)
 
 
@@ -56,7 +65,7 @@ def create_chat(body: ChatIn, request: Request, session: SessionDep,
                 actor: ActorDep) -> ChatThreadOut:
     """A new thread, without calling Hermes: its session is born with the first send."""
     if not chat_settings.gateway_enabled(request.app.state.settings):
-        raise _channel_disabled()
+        raise channel_disabled()
     with http.db_errors("create"):
         thread = store.create_thread(session, actor, body.title)
     return api.thread_out(thread, now())
@@ -124,6 +133,7 @@ def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response:
                  session: SessionDep, actor: ActorDep) -> ChatMessageOut:
     """Write the message `queued` (202); the same key and body again is a 200 read-back."""
     settings = request.app.state.settings
+    retries = request.app.state.chat_retries
     with http.db_errors("send"):
         thread = api.load_thread(session, chat_ref)
         composed = _composed(body)
@@ -132,15 +142,11 @@ def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response:
             if found is not None:
                 response.status_code = 200
                 return api.message_out(found, now())
-            if not _served(settings, thread):
-                raise _channel_disabled()
-            if (thread.hermes_session_id is not None
-                    and thread.hermes_profile != settings.hermes_profile):
-                raise http.refused(409, "profile_changed",
-                                   "profil Hermes changé depuis le début de cette discussion : "
-                                   "ouvre une nouvelle discussion")
+            if not served(settings, thread):
+                raise channel_disabled()
+            check_profile(settings, thread)
             try:
-                store.check_turn(session, thread.id)
+                store.check_turn(session, thread.id, retries)
             except store.Refusal:
                 # The same send may have committed between the replay read and these reads:
                 # an identical replay gets the original back, even under concurrency.
@@ -151,10 +157,11 @@ def send_message(chat_ref: str, body: ChatMessageIn, request: Request, response:
                 return api.message_out(found, now())
             if compose.confirmation_needed(composed, body.confirm_redacted_sha256):
                 raise _confirm_required(composed)
-            message, created = store.enqueue(session, thread.id, actor, composed,
-                                             body.client_key)
+            with retries.hold():  # a retry counts in the rate: one transaction at a time
+                message, created = store.enqueue(session, thread.id, actor, composed,
+                                                 body.client_key, retries)
         except store.Refusal as refusal:
-            raise _refusal(refusal) from None
+            raise http_refusal(refusal) from None
         except store.ThreadGone:
             raise http.thread_not_found() from None
     if not created:
@@ -177,7 +184,7 @@ def delete_chat(chat_ref: str, body: ChatDeleteIn, request: Request, session: Se
         except store.ThreadGone:
             raise http.thread_not_found() from None
         except store.Refusal as refusal:
-            raise _refusal(refusal) from None
+            raise http_refusal(refusal) from None
     log.info("chat : discussion nx-chat-%d supprimée par %s (%d messages)", thread_id, actor,
              count)
     if not retention.checkpoint(request.app.state.settings.db_path):

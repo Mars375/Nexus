@@ -6,13 +6,14 @@ transaction: `queued → submitting` and the cursor, session and profile of the 
 then the `prompt.submit` frame. A stop before `take` leaves a `queued` message (nothing left);
 a stop after it leaves `submitting` (a frame may have left: `unknown` at the next start).
 
-Bound (G21): the instant of the click, `created_at`, plus `BOUND_SECONDS`. No attempt starts
-after it and the bound is read again after every await and, last, under the database lock right
-before `take`: the frame never leaves after it. Attempts start at 0, 10 and 30 s of the first
-(`RETRY_DELAYS`); a permanent code is not retried; the message fails as soon as no attempt can
-start any more, with the code of the last attempt. A message whose bound passed before its
-first attempt takes the last code the sender met, else `gateway_timeout`, or `chat_capacity`
-when no connection was free (`expire`).
+Bound (G21): the instant of the click, `created_at`, plus `BOUND_SECONDS`; for a message retried
+(PR 4a, H2) the instant of the retry, `submitted_at` (a `queued` message holds one only
+then). No attempt starts after it and the bound is read again after every await and, last,
+under the database lock right before `take`: the frame never leaves after it. Attempts start at
+0, 10 and 30 s of the first (`RETRY_DELAYS`); a permanent code is not retried; the message
+fails as soon as no attempt can start any more, with the code of the last attempt. A
+message whose bound passed before its first attempt takes the last code the sender met, else
+`gateway_timeout`, or `chat_capacity` when no connection was free (`expire`).
 
 After the frame nothing is ever sent again (G18): a lost answer, an answer with no usable
 admission or any refusal ends `unknown`. A shutdown (`Stopping`, cancellation) writes nothing
@@ -54,18 +55,24 @@ class _Late(Exception):
 class Queued:
     state: str
     created_at: datetime
+    submitted_at: datetime | None
     body: str
     thread_id: int
     stored_id: str | None
     profile: str | None
     cursor: str | None
 
+    @property
+    def anchor(self) -> datetime:
+        """Where the bound starts: the retry of the message, else its click (H2)."""
+        return self.submitted_at or self.created_at
+
 
 def read_queued(session: Session, message_id: int) -> Queued | None:
     row = session.execute(
-        select(ChatMessage.state, ChatMessage.created_at, ChatMessage.body,
-               ChatMessage.thread_id, ChatThread.hermes_session_id, ChatThread.hermes_profile,
-               ChatThread.transcript_cursor)
+        select(ChatMessage.state, ChatMessage.created_at, ChatMessage.submitted_at,
+               ChatMessage.body, ChatMessage.thread_id, ChatThread.hermes_session_id,
+               ChatThread.hermes_profile, ChatThread.transcript_cursor)
         .join(ChatThread, ChatThread.id == ChatMessage.thread_id)
         .where(ChatMessage.id == message_id, ChatMessage.direction == "out")).first()
     session.rollback()  # a read leaves no snapshot behind
@@ -80,9 +87,9 @@ class Sender:
         self.env = env
         self.last_code: str | None = None
 
-    def _left(self, created_at: datetime) -> float:
+    def _left(self, anchor: datetime) -> float:
         """Seconds to the bound, from the persistent instant (UTC, never wall-clock time)."""
-        bound = created_at.astimezone(UTC) + timedelta(seconds=BOUND_SECONDS)
+        bound = anchor.astimezone(UTC) + timedelta(seconds=BOUND_SECONDS)
         return (bound - self.env.clock.now()).total_seconds()
 
     async def send(self, message_id: int) -> Link | None:
@@ -91,21 +98,21 @@ class Sender:
         env, clock = self.env, self.env.clock
         first: float | None = None
         code: str | None = None
-        created_at: datetime | None = None
+        anchor: datetime | None = None
         for index, delay in enumerate(RETRY_DELAYS):
             if index:
                 wait = max(0.0, first + delay - clock.monotonic())
-                if wait >= self._left(created_at):
+                if wait >= self._left(anchor):
                     break  # no attempt can start before the bound: fail now
                 await clock.sleep(wait)
             row = await env.db.run(lambda s: read_queued(s, message_id))
             if row is None or row.state != "queued":
                 return None  # deleted, or a gesture came first
-            created_at = row.created_at
+            anchor = row.anchor
             if row.profile not in (None, PROFILE):  # before any connection
                 await self._fail(message_id, "profile_changed")
                 return None
-            if self._left(created_at) <= 0:
+            if self._left(anchor) <= 0:
                 break
             if first is None:
                 first = clock.monotonic()
@@ -128,7 +135,7 @@ class Sender:
 
         def write(session: Session) -> bool:
             row = read_queued(session, message_id)
-            if row is None or row.state != "queued" or self._left(row.created_at) > 0:
+            if row is None or row.state != "queued" or self._left(row.anchor) > 0:
                 return False
             return turns.fail_queued(session, message_id, code)
 
@@ -155,7 +162,7 @@ class Sender:
 
             def _take(session: Session):
                 # The last look at the bound, under the lock: waiting for it may have been long.
-                if self._left(row.created_at) <= 0:
+                if self._left(row.anchor) <= 0:
                     return None
                 return turns.take(session, message_id, cursor=cursor, session_id=stored,
                                   profile=PROFILE)
@@ -166,7 +173,7 @@ class Sender:
             if taken.state != "submitting":
                 note_state(message_id, taken.state, taken.code)
                 return None  # gone, or failed on the thread (session or profile)
-            if self._left(row.created_at) <= 0:
+            if self._left(row.anchor) <= 0:
                 # `take` came back late: the frame never leaves after the bound. Nothing was
                 # sent, so this is a failure of before the frame (`submitting → failed`).
                 code = self.last_code or "gateway_timeout"
@@ -183,13 +190,13 @@ class Sender:
                 await link.close()  # no `detach`: only the socket
 
     def _check(self, row: Queued) -> None:
-        if self._left(row.created_at) <= 0:
+        if self._left(row.anchor) <= 0:
             raise _Late
 
     async def _open(self, row: Queued) -> Link:
         env = self.env
         try:
-            link = await open_link(env, lambda: self._left(row.created_at) <= 0)
+            link = await open_link(env, lambda: self._left(row.anchor) <= 0)
         except Expired:
             raise _Late from None
         except GatewayError as error:
@@ -227,7 +234,7 @@ class Sender:
                 if reason == "not_found" and cursor is None:
                     return None  # a session with no row yet
                 raise GatewayError("gateway_transcript")
-            if self._left(row.created_at) <= 0:
+            if self._left(row.anchor) <= 0:
                 raise _Late
             if page.next_cursor is not None:
                 cursor = page.next_cursor

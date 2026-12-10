@@ -15,13 +15,15 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
-from nexus.chats import transitions
+from nexus.chats import queries, store, transitions
 from nexus.chats.models import PENDING, ChatMessage, ChatThread
+from nexus.chats.retry_ledger import RetryLedger
 from nexus.chats.turn_rows import Conclusion
 from nexus.clock import now
 
@@ -101,7 +103,9 @@ def restart_in_flight(factory: sessionmaker[Session]) -> int:
 
 def fail_queued(session: Session, message_id: int, code: str) -> bool:
     """`queued → failed` with a code of before the frame (G21)."""
-    return _one(session, message_id, "queued", "failed", code, settled_at=now())
+    # The anchor of a retry (`submitted_at`) does not outlive `queued` without a take (H2).
+    return _one(session, message_id, "queued", "failed", code, settled_at=now(),
+                submitted_at=None)
 
 
 def _failed_take(session: Session, message_id: int, thread_id: int, profile: str) -> Taken:
@@ -222,3 +226,43 @@ def abandon(session: Session, message_id: int) -> bool:
     """`unknown → abandoned`, on Nexus's side only (G19): its code stays, the thread is free."""
     return _one(session, message_id, "unknown", "abandoned", None, keep_code=True,
                 settled_at=now())
+
+
+def retry(session: Session, message_id: int, retries: RetryLedger) -> datetime | None:
+    """`failed → queued` for a retry (H2), under the ledger lock the caller holds. The guarded
+    `UPDATE` is the first write: the message is outgoing, `failed`, has no admission (no frame
+    ever left it) and is the latest outgoing one of its thread. Its code and `settled_at` are
+    cleared and `submitted_at` becomes the anchor of the new bound. Then, still in the same
+    transaction: the unique index (another message holds the thread), the capacity and the rate
+    (a retry counts, with the ones of the ledger). Returns the instant of the retry, or None when
+    the guard matched nothing (rolled back); raises `store.Refusal` after a rollback. The caller
+    records the instant in the ledger once this returned."""
+    at = now()
+    later = aliased(ChatMessage)
+    superseded = exists().where(later.thread_id == ChatMessage.thread_id,
+                                later.direction == "out", later.id > ChatMessage.id)
+    try:
+        thread_id = _guarded(session, message_id, "failed", "queued", None,
+                             ChatMessage.admission_id.is_(None), ~superseded,
+                             submitted_at=at, settled_at=None)
+        if thread_id is None:
+            session.rollback()
+            return None
+        try:
+            if queries.in_flight(session) > store.CAPACITY:
+                raise store.capacity()
+            store.check_rate(session, at, store.RATE_MAX - 1, retries)
+        except store.Refusal:
+            session.rollback()
+            raise
+        session.commit()
+    except IntegrityError:  # another message holds the thread (the unique index)
+        session.rollback()
+        holder = queries.pending_of(session, session.scalar(
+            select(ChatMessage.thread_id).where(ChatMessage.id == message_id)))
+        session.rollback()
+        raise store.holder_refusal(holder) from None
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return at

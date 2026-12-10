@@ -118,16 +118,17 @@ def test_an_agent_is_refused_before_the_lookup(client):
     assert state_of(client, held) == ("unknown", "reply_timeout")
 
 
-def test_served_actions_offer_abandon_only(client):
+def test_served_actions_offer_abandon_and_retry_only(client):
     chat = new_thread(client)
     held = seed_out(client, chat, "unknown", code="reply_timeout")
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == ["abandon"]
     assert client.get(f"/api/chats/messages/nx-chatmsg-{held}").json()["actions"] == ["abandon"]
     abandon(client, held)
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == []
-    for state, code in [("failed", "gateway_down"), ("admitted", None)]:
-        other = seed_out(client, new_thread(client), state, code=code)
-        assert client.get(f"/api/chats/messages/nx-chatmsg-{other}").json()["actions"] == []
+    other = seed_out(client, new_thread(client), "admitted")
+    assert client.get(f"/api/chats/messages/nx-chatmsg-{other}").json()["actions"] == []
+    failed = seed_out(client, new_thread(client), "failed", code="gateway_down")  # PR 4a
+    assert client.get(f"/api/chats/messages/nx-chatmsg-{failed}").json()["actions"] == ["retry"]
 
 
 def test_abandon_with_channel_off(client):
@@ -145,7 +146,8 @@ def test_a_readback_that_wins_first_makes_abandon_a_409(client, monkeypatch):
     def readback_commits_first(session, message_id):
         done = Conclusion("answered", None, 10, (Reply(11, "OK", False, False),))
         with client.app.state.sessionmaker() as other:
-            assert turns.settle(other, message_id, "unknown", "adm-1", done) == "answered"
+            assert turns.settle(other, message_id, "unknown", "adm-1", done,
+                                current="reply_timeout") == "answered"
         return real(session, message_id)
 
     monkeypatch.setattr(turns, "abandon", readback_commits_first)

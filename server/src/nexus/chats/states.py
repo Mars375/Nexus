@@ -1,8 +1,9 @@
 """Gestures on an outgoing message of the native chat (spec lot 2 §7.2; plan PR 2, N13). Pure.
 
 `actions_for` is the table of §7.2; `served` filters it by `AVAILABLE_ACTIONS`, the gestures
-whose route exists in this build: `abandon` since PR 3 (G19), the rest with PR 4, so the
-interface never offers a gesture it cannot perform. The transitions are in `transitions`.
+whose route exists in this build: `abandon` since PR 3 (G19), `retry` since PR 4a, the rest
+with the next PRs of PR 4, so the interface never offers a gesture it cannot perform. The
+transitions are in `transitions`.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ ACTIONS = ("retry", "readback", "stop", "resolve_lost", "abandon")
 READBACK_CODES = frozenset({
     "reply_timeout", "submit_lost", "restart_in_flight", "foreign_rows", "gateway_refused",
 })
-AVAILABLE_ACTIONS: frozenset[str] = frozenset({"abandon"})
+AVAILABLE_ACTIONS: frozenset[str] = frozenset({"abandon", "retry"})
 
 
 def actions_for(state: str, code: str | None) -> tuple[str, ...]:
@@ -34,6 +35,8 @@ def actions_for(state: str, code: str | None) -> tuple[str, ...]:
     return tuple(action for action in ACTIONS if action in found)
 
 
-def served(state: str, code: str | None) -> list[str]:
-    """The gestures of `actions_for` whose route exists in this build."""
-    return [action for action in actions_for(state, code) if action in AVAILABLE_ACTIONS]
+def served(state: str, code: str | None, *, latest: bool = True) -> list[str]:
+    """The gestures of `actions_for` whose route exists in this build; `retry` only on the latest
+    outgoing message of its thread (`latest`, H2, H10)."""
+    return [action for action in actions_for(state, code)
+            if action in AVAILABLE_ACTIONS and (latest or action != "retry")]

@@ -66,6 +66,13 @@ def pending_of(session: Session, thread_id: int) -> ChatMessage | None:
         _outgoing(thread_id), ChatMessage.state.in_(PENDING))).first()
 
 
+def is_latest_outgoing(session: Session, thread_id: int, message_id: int) -> bool:
+    """Whether no outgoing message of the thread has a greater id (a retry goes to the last one
+    only, H2)."""
+    last = session.scalar(select(func.max(ChatMessage.id)).where(_outgoing(thread_id)))
+    return last == message_id
+
+
 def current_outgoing(session: Session, thread_id: int) -> ChatMessage | None:
     """The outgoing message in progress, else the last outgoing one by id (N13)."""
     return pending_of(session, thread_id) or session.scalars(

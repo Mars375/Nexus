@@ -150,10 +150,12 @@ queued ──► submitting ──► admitted ──► answered
    │            ├──────────────────────► unknown             (submit_lost, restart_in_flight, gateway_refused incertain)
    │            └──────────────────────► failed              (échec avant la trame, ou refus qui prouve l'absence d'admission)
    └──────────────────────────────────► failed               (rien n'a été remis à Hermes)
-failed  ──► queued      (Réessayer, même submission_id)
-unknown ──► admitted | answered   (Relire : admission_id en main, le reçu le dit)
-unknown ──► failed_after_submit   (Relire : reçu terminal en échec)
-unknown ──► cancelled             (Arrêter, reply_timeout seulement)
+failed  ──► queued      (Réessayer, même submission_id ; dernier sortant ; nouvelle ancre submitted_at)
+unknown ──► admitted              (Relire, depuis reply_timeout ou foreign_rows : admission_id en main)
+unknown ──► answered              (Relire ; Clore d'un tour réglé completed, depuis turn_lost aussi)
+unknown ──► failed_after_submit   (Relire : reçu terminal en échec, depuis reply_timeout ou foreign_rows)
+unknown ──► cancelled             (reçu terminal interrompu : Arrêter ou Relire, depuis reply_timeout ou foreign_rows)
+unknown ──► unknown               (Relire : recodage turn_lost ou foreign_rows)
 unknown ──► lost                  (Clore le tour perdu, turn_lost seulement)
 unknown ──► abandoned             (Abandonner : Loïc libère la discussion)
 ```
@@ -352,13 +354,15 @@ Précisions de la PR 2 (plan `2026-12-07-conversations-lot2-pr2.md`, N3 à N18) 
 
 | Route | Admis depuis | Effet |
 |---|---|---|
-| `POST /api/chats/messages/{ref}/retry` | `failed` | repasse `queued`, même `submission_id` |
+| `POST /api/chats/messages/{ref}/retry` | `failed` | repasse `queued`, même `submission_id`, nouvelle borne de 60 s ; dernier sortant seulement ; compté dans les 30 envois par heure (PR 4a, H2) |
 | `POST /api/chats/messages/{ref}/readback` | `unknown` (`reply_timeout`, `submit_lost`, `restart_in_flight`, `foreign_rows`, `gateway_refused`) | une passe de relecture, jamais un envoi (§4.6) ; retour à `admitted` seulement avec une connexion d'attente libre, sinon 409 `chat_capacity` (§4.8) |
 | `POST /api/chats/messages/{ref}/stop` | `admitted`, `unknown` (`reply_timeout`) | `session.interrupt` |
 | `POST /api/chats/messages/{ref}/resolve-lost` | `unknown` (`turn_lost`) | `prompt.receipt` (génération courante), `prompt.resolve_unknown`, puis `lost` |
 | `POST /api/chats/messages/{ref}/abandon` | `unknown` | `abandoned`, côté Nexus seulement ; livré avec le travailleur (PR 3, §11) |
 
-Hors de l'état admis : 409 `wrong_state`. **Abandonner (PR 3, G19)** : sans corps (un corps est ignoré), humains seuls ; 404 « message introuvable » pour une référence invalide ou absente ; `UPDATE … WHERE direction = 'out' AND state = 'unknown'` puis relecture : 200 avec le message (son `state_code` est gardé, `settled_at` posé), 200 identique sur un message déjà `abandoned`, sinon 409 `wrong_state` « message : ce geste n'est pas permis dans son état actuel ». Aucun appel à Hermes, canal allumé ou éteint ; `pending_actions` et `actions` ne servent que `abandon` jusqu'à la PR 4. Chaque geste est idempotent : le refaire sur un message déjà passé à l'état suivant rend l'état courant.
+Hors de l'état admis : 409 `wrong_state`. **Abandonner (PR 3, G19)** : sans corps (un corps est ignoré), humains seuls ; 404 « message introuvable » pour une référence invalide ou absente ; `UPDATE … WHERE direction = 'out' AND state = 'unknown'` puis relecture : 200 avec le message (son `state_code` est gardé, `settled_at` posé), 200 identique sur un message déjà `abandoned`, sinon 409 `wrong_state` « message : ce geste n'est pas permis dans son état actuel ». Aucun appel à Hermes, canal allumé ou éteint ; `pending_actions` et `actions` ne servent que `abandon` et, depuis la PR 4a, `retry` (sur le dernier sortant de la discussion), jusqu'à la fin de la PR 4. Chaque geste est idempotent : le refaire sur un message déjà passé à l'état suivant rend l'état courant.
+
+**Réessayer (PR 4a, H2)** : sans corps ; 404, puis 409 `channel_disabled`, 409 `profile_changed` (comme l'envoi), puis une transaction dont l'`UPDATE` gardé est la première écriture (`failed`, sortant, sans `admission_id`, aucun sortant plus récent dans la discussion) ; ensuite l'index unique (409 `reply_pending` ou `turn_unsettled`), la capacité (409 `chat_capacity`) et le débit (429 `chat_rate_limited` avec `Retry-After`) ; l'écriture pose `submitted_at` (ancre de la nouvelle borne de 60 s du `Sender`, qui lit `submitted_at` sinon `created_at`), efface le code et `settled_at`. Aucune trame ne part d'un message `failed` (il n'a jamais atteint la trame), donc le même `submission_id` repart une seule fois. Un message plus ancien que le dernier sortant : 409 `retry_superseded`. Un second clic sur un message déjà `queued` rend le même 200. Chaque Réessayer accepté est inscrit dans un registre en mémoire (`RetryLedger`) qui compte, avec les lignes de l'heure, dans les 30 envois par heure, pour l'envoi comme pour Réessayer ; il est perdu au redémarrage. L'ancre ne survit pas à la sortie de `queued` sans prise : le balayage du démarrage et `fail_queued` remettent `submitted_at` à nul.
 
 ### 7.3 Lien et tâche
 
@@ -456,6 +460,7 @@ Chacun est **choisi par l'agent sous la délégation totale de Loïc du 2026-11-
 - **L10** : pas de flux mot à mot ; relecture par `prompt.receipt` et `session.transcript` ; interface qui relit toutes les 2 s pendant l'attente (§4.6, §9). Raison : le WebSocket de Nexus ne porte que des références.
 - **L11** : machine d'état, un message en cours par discussion (en base), aucune retentative automatique après envoi sauf la demande unique sous le même `submission_id` si sa déduplication est relevée (le geste Réessayer de Loïc reste permis après un refus de la liste fermée du §4.5 point 8, absence d'admission prouvée), retentatives avant envoi bornées à 60 s, 30 envois par heure, au plus 4 tours attachés ; `answered` seulement sur un reçu `terminal`, attribution d'une ligne par un id ou par un texte sans ambiguïté, pas de reprise sans `admission_id` retrouvé par une lecture (§4.5, §4.6, §4.8). Raison : un tour coûte un appel de modèle, et un envoi tardif surprendrait.
 - **L12** : Arrêter, Clore le tour perdu et Abandonner sont des gestes de Loïc ; un message `unknown` tient la discussion jusqu'à l'un d'eux ou une relecture qui conclut (§4.5, §4.7). Raison : rien ne se décide seul chez Hermes, et un tour peut encore tourner.
+- **Plan de la PR 4** (H1 à H16, choisis par l'agent sous la même délégation, 2026-12-09) : `docs/superpowers/plans/2026-12-09-conversations-lot2-pr4.md`. Livré par 4a : H2 (Réessayer, ancre `submitted_at`, dernier sortant, débit avec registre) et H4 (gardes de code de `unknown`) ; 4b : Relire ; 4c : Arrêter et Clore.
 - **L13** : toutes les routes du chat réservées aux humains (§5.2). Raison : messages privés de Loïc, et pas d'agent qui écrive par Nexus.
 - **L14** : la lecture de la passerelle côté Telegram passe par le lecteur du lot 1 élargi à `telegram` `dm`, sur réglage, après relevé ; `tui` jamais admis (§4.10). Raison : un seul lecteur de `state.db`, déjà éprouvé.
 - **L15** : le go d'un envoi à un tiers est le clic de Loïc sur le texte exact, au moment de l'envoi ; pas d'approbation qui déclenche un envoi ; règles fixées dès ce lot, canal au lot 3 (§5.1). Raison : « valider ne déclenche rien » reste vrai.
