@@ -21,6 +21,7 @@ Fixed words only: no reason, id, ticket or value received is ever in an error or
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
 
 GESTURES_MAX = 4  # gestures to Hermes in flight, all of Nexus
 GESTURE_SECONDS = 45.0  # the exchanges of one gesture, together
+
+log = logging.getLogger("nexus.chats")
 
 WORDS = {
     "hermes_bin_missing": "Hermes est introuvable : geste non fait",
@@ -92,6 +95,7 @@ class Accepted(Exception):
 class Progress:
     done: Outcome | None = None  # a change this gesture committed
     known: Outcome | None = None  # the state known when a frame with effect left
+    confirmed: bool = False  # the frame with effect came back: later refusals are not its own
 
 
 Body = Callable[["Run"], Awaitable[Outcome]]
@@ -109,8 +113,9 @@ class Run:
     @asynccontextmanager
     async def exchange(self):
         """The calls to Hermes: the shared bound, the errors of the gateway turned into fixed
-        answers. After a frame with effect a cut or the bound is `Accepted`; a refusal never is
-        (a refused frame did nothing)."""
+        answers. After a commit, or a frame with effect, a cut or the bound is `Accepted` (the
+        commit first); a refusal is too once the frame with effect came back (`confirm`), never
+        before: a refused frame did nothing."""
         failed = None
         try:
             async with asyncio.timeout_at(self._deadline):
@@ -123,7 +128,9 @@ class Run:
             failed = "gateway_timeout"
         if failed is None:
             return
-        if self.progress.known is not None and failed != "gateway_refused":
+        progress = self.progress
+        if progress.done is not None or (progress.known is not None and (
+                failed != "gateway_refused" or progress.confirmed)):
             raise Accepted  # raised here, outside the `except`: no received value in its context
         raise GestureError(503, failed, WORDS[failed])
 
@@ -137,6 +144,10 @@ class Run:
     def effect(self, known: Outcome) -> None:
         """Called right before a frame with effect: from here a cut is a 202 with `known`."""
         self.progress.known = known
+
+    def confirm(self) -> None:
+        """The frame with effect came back: a refusal of a later call says nothing of it."""
+        self.progress.confirmed = True
 
     async def write(self, work: Callable, record: Callable[[object], Outcome | None]
                     | None = None):
@@ -152,8 +163,17 @@ class Run:
                 if task.cancelled():
                     raise
                 cancelled = True  # the thread is not interrupted: wait for what it did
-        if record is not None:
-            self.progress.done = record(result)
+            except Exception as error:
+                if not cancelled or not (self.progress.done or self.progress.known):
+                    raise
+                # Stopping: the answer is what is known, the failure stays in the log.
+                if not isinstance(error, Stopping):
+                    log.error("chat : écriture de geste échouée à l'arrêt (%s)",
+                              type(error).__name__)
+                raise asyncio.CancelledError from None
+        outcome = record(result) if record is not None else None
+        if outcome is not None:  # a write that records nothing keeps what an earlier one did
+            self.progress.done = outcome
         if cancelled:
             raise asyncio.CancelledError
         return result
@@ -174,6 +194,10 @@ class Run:
         raise stopping()
 
     def accepted(self) -> Outcome:
+        """A cut or the bound after a commit or a frame with effect: the commit, else the known
+        state (202)."""
+        if self.progress.done is not None:
+            return self.progress.done
         return replace(self.progress.known, status=202, wrote=False)
 
     async def release(self) -> None:
@@ -182,11 +206,13 @@ class Run:
         if link is None:
             return
         try:
-            if not self.cancelled and link.opened is not None:
-                try:
-                    await shapes.detach(link.conn, link.opened.live_id,
-                                        link.opened.subscription_id)
-                except (GatewayError, RpcRefused):
+            late = asyncio.get_running_loop().time() >= self._deadline
+            if not (self.cancelled or late) and link.opened is not None:
+                try:  # only within the bound, and no longer than what is left of it
+                    async with asyncio.timeout_at(self._deadline):
+                        await shapes.detach(link.conn, link.opened.live_id,
+                                            link.opened.subscription_id)
+                except (GatewayError, RpcRefused, TimeoutError):
                     pass
         finally:
             await link.close()
@@ -209,6 +235,11 @@ async def execute(worker: ChatWorker, message_id: int, body: Body) -> Outcome:
         result = run.accepted()
     except BaseException as caught:  # noqa: BLE001 - re-raised below, after the cleanup
         error = caught
+        if isinstance(caught, Exception) and run.progress.done is not None:
+            # A committed change is never answered with a failure: the commit is the answer.
+            if not isinstance(caught, GestureError):
+                log.error("chat : geste échoué (%s)", type(caught).__name__)
+            result, error = run.progress.done, None
     try:
         await run.release()
     except (Exception, asyncio.CancelledError):  # noqa: BLE001, S110 - the answer is computed

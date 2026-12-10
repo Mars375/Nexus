@@ -118,6 +118,10 @@ def _log_failure(error: BaseException) -> None:
     log.error("chat : passe du travailleur échouée (%s)", type(error).__name__)
 
 
+def _log_gesture_failure(error: BaseException) -> None:
+    log.error("chat : geste échoué (%s)", type(error).__name__)
+
+
 class ChatWorker:
     def __init__(self, factory: sessionmaker[Session], settings, *,
                  attach: Callable | None = None, clock: Clock | None = None,
@@ -282,13 +286,20 @@ class ChatWorker:
         task = asyncio.create_task(gesture_runner.execute(self, message_id, body))
         self._gestures.add(task)
         task.add_done_callback(lambda done: self._gesture_ended(message_id, done))
-        return await asyncio.shield(task)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():  # `stop` cancelled it before its first step
+                raise gesture_runner.stopping() from None
+            raise
 
     def _gesture_ended(self, message_id: int, task: asyncio.Task) -> None:
         self._gestures.discard(task)
         self._give(message_id, True)
         if not task.cancelled():
-            task.exception()  # retrieved: the waiting request (if any) re-raises it
+            error = task.exception()  # retrieved: the waiting request (if any) re-raises it
+            if error is not None and not isinstance(error, gesture_runner.GestureError):
+                _log_gesture_failure(error)
 
     # --- the waits ----------------------------------------------------------------------------
 
@@ -329,7 +340,11 @@ class ChatWorker:
             try:
                 await asyncio.shield(gathered)
             except asyncio.CancelledError:
-                await gathered  # the waits end their cleanup before the cancellation goes on
+                while not gathered.done():  # a second cancellation must not reach the tasks
+                    try:
+                        await asyncio.shield(gathered)
+                    except asyncio.CancelledError:
+                        continue
                 raise
         finally:  # also when `stop` itself is cancelled: nothing stays open, nothing is skipped
             try:

@@ -422,11 +422,12 @@ def test_stop_before_any_write_or_effect_is_a_503_chat_stopping(client, settings
 
 
 def test_stop_after_a_frame_with_effect_is_a_202(client, settings, monkeypatch):
-    gate = asyncio.Event()
+    gate, marked = asyncio.Event(), asyncio.Event()
 
     async def body(gesture):
         await gesture.open(SID)
         gesture.effect(UNKNOWN)
+        marked.set()  # the gateway counts the connection at its open, before the effect
         await gate.wait()
         return UNKNOWN
 
@@ -434,7 +435,7 @@ def test_stop_after_a_frame_with_effect_is_a_202(client, settings, monkeypatch):
 
     async def scenario(h):
         task = asyncio.create_task(h.worker.gesture(1, "probe"))
-        await until(lambda: h.open_connections() == 1, "the gesture is attached")
+        await asyncio.wait_for(marked.wait(), 5)
         await h.worker.stop()
         assert await task == Outcome("unknown", "reply_timeout", status=202)
 
