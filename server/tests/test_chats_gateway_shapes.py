@@ -262,11 +262,99 @@ def test_detach_params():
                                               "subscription_id": "sub-1"})]
 
 
+# S1, S2: the envelopes of PR 4 -------------------------------------------------------------
+
+def handle(**changes) -> dict:
+    return {"session_id": "live-1", "execution_generation": 7,
+            "execution_state": "running"} | changes
+
+
+def test_interrupt_params():
+    stub = Stub(handle())
+    found = run(shapes.interrupt(stub, "live-1", 7))
+    assert stub.calls == [("session.interrupt", {"session_id": "live-1",
+                                                 "execution_generation": 7})]
+    assert found == shapes.Handle(execution_state="running")
+
+
+@pytest.mark.parametrize("generation", [True, False, None, "7", 7.0, [7]])
+def test_interrupt_refuses_a_generation_that_is_not_an_integer(generation):
+    stub = Stub(handle())
+    with pytest.raises(ValueError):
+        run(shapes.interrupt(stub, "live-1", generation))
+    assert stub.calls == []  # nothing left
+
+
+@pytest.mark.parametrize("state", ["idle", "running", "waiting", "unknown", "terminal"])
+def test_interrupt_accepts_every_execution_state(state):
+    found = run(shapes.interrupt(Stub(handle(execution_state=state)), "live-1", 1))
+    assert found.execution_state == state
+
+
+@pytest.mark.parametrize("result", [
+    handle(execution_state="paused"), handle(execution_state=None),
+    handle(execution_state=["idle"]), {"session_id": "live-1"}, None, [], "idle",
+])
+def test_interrupt_off_the_contract(result):
+    assert code(shapes.interrupt(Stub(result), "live-1", 1)) == "gateway_protocol"
+
+
+def test_interrupt_leaves_a_refusal_to_the_caller():
+    with pytest.raises(RpcRefused) as caught:
+        run(shapes.interrupt(Stub(RpcRefused("stale_generation")), "live-1", 1))
+    assert caught.value.reason == "stale_generation"
+
+
+def test_resolve_unknown_params():
+    stub = Stub(admission(status="terminal", outcome="completed", execution_generation=3))
+    found = run(shapes.resolve_unknown(stub, "live-1", "adm-1", 3))
+    assert stub.calls == [("prompt.resolve_unknown", {
+        "session_id": "live-1", "admission_id": "adm-1", "execution_generation": 3})]
+    assert found == shapes.Receipt(status="terminal", outcome="completed",
+                                   execution_generation=3)
+
+
+@pytest.mark.parametrize("generation", [True, None, "3", 3.0])
+def test_resolve_unknown_refuses_a_generation_that_is_not_an_integer(generation):
+    stub = Stub(admission())
+    with pytest.raises(ValueError):
+        run(shapes.resolve_unknown(stub, "live-1", "adm-1", generation))
+    assert stub.calls == []
+
+
+@pytest.mark.parametrize("admission_id", ["", None, 3, "a b", "x" * 129])
+def test_resolve_unknown_refuses_a_malformed_admission_id(admission_id):
+    stub = Stub(admission())
+    with pytest.raises(ValueError):
+        run(shapes.resolve_unknown(stub, "live-1", admission_id, 1))
+    assert stub.calls == []
+
+
+@pytest.mark.parametrize("result", [
+    admission(status="done"), admission(outcome=3), admission(execution_generation=True),
+    None, [],
+])
+def test_resolve_unknown_off_the_contract(result):
+    assert code(shapes.resolve_unknown(Stub(result), "live-1", "adm-1", 1)) == "gateway_protocol"
+
+
+def test_resolve_unknown_leaves_a_refusal_to_the_caller():
+    with pytest.raises(RpcRefused):
+        run(shapes.resolve_unknown(Stub(RpcRefused("not_found")), "live-1", "adm-1", 1))
+
+
+def test_the_new_envelopes_keep_ids_out_of_every_repr():
+    mark = marker()
+    found = run(shapes.resolve_unknown(Stub(admission(status="started")), "live-1", mark, 1))
+    assert mark not in repr(found)
+
+
 # B2, the envelope half --------------------------------------------------------------------
 
 def test_envelopes_carry_exact_keys_only():
     stub = Stub(described(session_create={"parameters": ["request_id", "client"]}),
-                snapshot(), snapshot(), admission(), admission(), page(), {})
+                snapshot(), snapshot(), admission(), admission(), page(), {}, handle(),
+                admission())
     profile = run(shapes.describe(stub, HOME))
     run(shapes.create(stub, 1, profile))
     run(shapes.resume(stub, STORED))
@@ -274,6 +362,8 @@ def test_envelopes_carry_exact_keys_only():
     run(shapes.receipt(stub, "live-1", "adm-1"))
     run(shapes.transcript(stub, "live-1", "c1"))
     run(shapes.detach(stub, "live-1", "sub-1"))
+    run(shapes.interrupt(stub, "live-1", 7))
+    run(shapes.resolve_unknown(stub, "live-1", "adm-1", 7))
     keys = {method: set(params) for method, params in stub.calls}
     assert keys == {
         "runtime.describe": set(),
@@ -283,6 +373,8 @@ def test_envelopes_carry_exact_keys_only():
         "prompt.receipt": {"session_id", "admission_id", "include_result"},
         "session.transcript": {"session_id", "limit", "order", "cursor"},
         "session.detach": {"session_id", "subscription_id"},
+        "session.interrupt": {"session_id", "execution_generation"},
+        "prompt.resolve_unknown": {"session_id", "admission_id", "execution_generation"},
     }
     for _method, params in stub.calls:
         assert not NEVER_SENT & set(params)

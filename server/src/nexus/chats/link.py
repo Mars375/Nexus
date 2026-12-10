@@ -117,7 +117,23 @@ class Link:
     opened: shapes.Opened | None = None
 
     async def close(self) -> None:
-        await self.conn.close()
+        """Bounded by the close timeout of the socket; a cancellation (the worker stops) waits for
+        it: interrupted, websockets would leave the transport open instead of aborting it."""
+        task = asyncio.ensure_future(self.conn.close())
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    raise
+                cancelled = True
+            except Exception:  # noqa: BLE001, S110 - read below, once the close is over
+                pass
+        if cancelled:
+            task.exception()  # retrieved: the cancellation goes on first
+            raise asyncio.CancelledError
+        task.result()
 
 
 async def open_link(env: Env, expired: Callable[[], bool] | None = None) -> Link:

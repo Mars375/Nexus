@@ -14,6 +14,10 @@ cancels the pass and the waits (sockets closed, no `session.detach`; the message
 are), closes the connection of a wait whose task never started, waits for the `attach` threads
 and for the write in progress (`STOP_SECONDS`, then without bound, like `Conversations.stop`).
 
+Gestures that talk to Hermes (`gesture`, PR 4b; `gesture_runner`) are tasks of the worker too,
+one at a time for a message and four at most (`hold`, which the abandon of a message takes
+as well), cancelled by `stop` like the waits.
+
 A failing message or pass never stops the loop: it is logged by class (G27) and the next one
 runs. Logs: references, counts, classes and fixed codes only; never a text, a ticket or an id.
 """
@@ -23,12 +27,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from nexus.chats import gateway_cli
+from nexus.chats import gateway_cli, gesture_runner
 from nexus.chats.link import Clock, Db, Env, Link, Stopping
 from nexus.chats.models import ChatMessage
 from nexus.chats.sender import Sender
@@ -113,6 +118,10 @@ def _log_failure(error: BaseException) -> None:
     log.error("chat : passe du travailleur échouée (%s)", type(error).__name__)
 
 
+def _log_gesture_failure(error: BaseException) -> None:
+    log.error("chat : geste échoué (%s)", type(error).__name__)
+
+
 class ChatWorker:
     def __init__(self, factory: sessionmaker[Session], settings, *,
                  attach: Callable | None = None, clock: Clock | None = None,
@@ -130,6 +139,10 @@ class ChatWorker:
         self._refused: set[int] = set()  # queued messages that found no free slot
         self._task: asyncio.Task | None = None
         self._stopped = False
+        self._gestures: set[asyncio.Task] = set()
+        self._held: set[int] = set()  # messages with a gesture (or an abandon) in progress
+        self._remote = 0  # the held gestures that talk to Hermes
+        self._held_lock = threading.Lock()
 
     # --- what the sender and the waits call ---------------------------------------------------
 
@@ -233,6 +246,61 @@ class ChatWorker:
             return
         self._spawn(message_id, link)  # the wait owns the slot and the link from here
 
+    # --- the gestures -------------------------------------------------------------------------
+
+    def _take(self, message_id: int, remote: bool) -> bool:
+        with self._held_lock:
+            if message_id in self._held or (
+                    remote and self._remote >= gesture_runner.GESTURES_MAX):
+                return False
+            self._held.add(message_id)
+            self._remote += remote
+            return True
+
+    def _give(self, message_id: int, remote: bool) -> None:
+        with self._held_lock:
+            self._held.discard(message_id)
+            self._remote -= remote
+
+    @contextmanager
+    def hold(self, message_id: int, *, remote: bool = True) -> Iterator[bool]:
+        """The guard of a message against a second gesture: taken at once or not at all (True
+        when taken), usable from a thread. The abandon of a message holds it without counting
+        among the gestures to Hermes (`remote=False`): it opens no connection (H14)."""
+        taken = self._take(message_id, remote)
+        try:
+            yield taken
+        finally:
+            if taken:
+                self._give(message_id, remote)
+
+    async def gesture(self, message_id: int, kind: str) -> gesture_runner.Outcome:
+        """Run a gesture of `kind` on a message and answer what it validated (`Outcome`), or
+        `GestureError`. The guard is taken before anything else and given back when the task
+        ends, whoever stopped waiting for it (a closed request does not cancel the gesture)."""
+        body = gesture_runner.BODIES[kind]
+        if self._stopped:
+            raise gesture_runner.stopping()
+        if not self._take(message_id, True):
+            raise gesture_runner.pending()
+        task = asyncio.create_task(gesture_runner.execute(self, message_id, body))
+        self._gestures.add(task)
+        task.add_done_callback(lambda done: self._gesture_ended(message_id, done))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():  # `stop` cancelled it before its first step
+                raise gesture_runner.stopping() from None
+            raise
+
+    def _gesture_ended(self, message_id: int, task: asyncio.Task) -> None:
+        self._gestures.discard(task)
+        self._give(message_id, True)
+        if not task.cancelled():
+            error = task.exception()  # retrieved: the waiting request (if any) re-raises it
+            if error is not None and not isinstance(error, gesture_runner.GestureError):
+                _log_gesture_failure(error)
+
     # --- the waits ----------------------------------------------------------------------------
 
     def _spawn(self, message_id: int, link: Link | None) -> None:
@@ -260,7 +328,8 @@ class ChatWorker:
         self._stopped = True
         self._attaching.close()  # no `attach` starts any more, even one already queued in a thread
         self.db.stop()  # nor any write
-        tasks = [t for t in (self._task, *self._waits.values()) if t is not None]
+        tasks = [t for t in (self._task, *self._waits.values(), *self._gestures)
+                 if t is not None]
         owned = list(self._owned.values())
         for task in tasks:
             task.cancel()
@@ -271,7 +340,11 @@ class ChatWorker:
             try:
                 await asyncio.shield(gathered)
             except asyncio.CancelledError:
-                await gathered  # the waits end their cleanup before the cancellation goes on
+                while not gathered.done():  # a second cancellation must not reach the tasks
+                    try:
+                        await asyncio.shield(gathered)
+                    except asyncio.CancelledError:
+                        continue
                 raise
         finally:  # also when `stop` itself is cancelled: nothing stays open, nothing is skipped
             try:
