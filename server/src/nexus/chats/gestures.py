@@ -1,4 +1,5 @@
-"""Relire, the gesture that reads an `unknown` message again (plan lot 2 PR 4b-ii, H6, H7).
+"""The gestures that talk to Hermes: Relire (plan lot 2 PR 4b-ii, H6, H7), then Arrêter and Clore
+(PR 4c, H12, H13), described after Relire.
 
 One pass, never a `prompt.submit`: a connection to the session of the thread (`session.resume`),
 `prompt.receipt` for the admission the message holds, then by the receipt:
@@ -15,6 +16,18 @@ Only the codes that hold an admission are read (`states.READBACK_CODES`): withou
 find the turn (H6). A message already `admitted`, `answered`, `failed_after_submit` or `cancelled`
 is answered as it is (idempotent), any other state is refused. Everything shared with the other
 gestures (the bound, the shielded writes, the cleanup) is in `gesture_runner`; fixed words only.
+
+Arrêter (`stop`, `admitted` or `unknown` `reply_timeout`): the receipt first; `started` with a
+generation gets `session.interrupt` for that generation only, so the turn of another surface is
+never stopped (a `stale_generation` refusal means the turn already settled); `queued` is refused
+(`turn_not_started`). The gesture never writes `cancelled` on an `admitted` message: the wait,
+still attached, reads the terminal receipt and writes the end. On `unknown` the receipt is read
+again every `FOLLOW_EVERY` seconds, `FOLLOW_POLLS` times, and the end is written as Relire does.
+
+Clore (`resolve_lost`, `unknown` `turn_lost`): a `unknown` receipt with a generation gets
+`prompt.resolve_unknown` with that generation; a turn Hermes already settled needs no frame. Only
+`answered` (a completed turn whose reply is attributed) or `lost` is ever written, nothing else
+is in the table from `turn_lost`.
 """
 
 from __future__ import annotations
@@ -27,10 +40,18 @@ from sqlalchemy.orm import Session
 
 from nexus.chats import gateway_shapes as shapes
 from nexus.chats import states, turn_read, turns
-from nexus.chats.gesture_runner import BODIES, GestureError, Outcome, Run
+from nexus.chats.gateway_client import RpcRefused
+from nexus.chats.gesture_runner import BODIES, WORDS, Accepted, GestureError, Outcome, Run
+from nexus.chats.link import Link
 from nexus.chats.models import ChatMessage, ChatThread
+from nexus.chats.turn_rows import Conclusion
 
+# The states a gesture answers as they are (idempotent), by gesture.
 IDEMPOTENT = frozenset({"admitted", "answered", "failed_after_submit", "cancelled"})
+DONE = {"readback": IDEMPOTENT, "stop": frozenset({"cancelled"}),
+        "resolve_lost": frozenset({"lost", "answered"})}
+FOLLOW_EVERY = 2.0  # seconds between two receipts read after a stop of an `unknown` message
+FOLLOW_POLLS = 5  # ... ten seconds in all
 
 
 @dataclass(frozen=True)
@@ -67,6 +88,12 @@ async def _seen(run: Run) -> Seen:
     return found
 
 
+async def _opened(run: Run, seen: Seen) -> Link:
+    if seen.stored_id is None:  # an admission without a session: nothing to read it with
+        raise GestureError(503, "gateway_session_id", WORDS["gateway_session_id"])
+    return await run.open(seen.stored_id)
+
+
 async def _answer(run: Run) -> Outcome:
     """What a write that changed nothing leaves: the state as it is now."""
     now = await _seen(run)
@@ -80,10 +107,7 @@ async def readback(run: Run) -> Outcome:
     if (seen.state != "unknown" or seen.code not in states.READBACK_CODES
             or seen.admission_id is None):
         raise wrong_state()
-    if seen.stored_id is None:  # an admission without a session: nothing to read it with
-        raise GestureError(503, "gateway_session_id",
-                           "session Hermes introuvable : geste non fait")
-    link = await run.open(seen.stored_id)
+    link = await _opened(run, seen)
     pages = None
     async with run.exchange():
         received = await shapes.receipt(link.conn, link.opened.live_id, seen.admission_id)
@@ -155,4 +179,116 @@ async def _resume(run: Run, seen: Seen) -> Outcome:
             worker.unclaim(run.message_id)
 
 
+async def _read(run: Run, link: Link, seen: Seen, received: shapes.Receipt) -> Conclusion:
+    """The rows of a terminal turn, within the bound of the exchanges."""
+    async with run.exchange():
+        pages = await turn_read.read_rows(link.conn, link.opened.live_id, seen.cursor,
+                                          going=run.within)
+        pass
+    return turn_read.conclusion(received, pages, seen.body)
+
+
+async def _interrupt(run: Run, link: Link, received: shapes.Receipt, known: Outcome) -> None:
+    """`session.interrupt` for the generation of our turn; a stale one means it already settled.
+    Without a generation nothing designates our turn: nothing is sent."""
+    generation = received.execution_generation
+    if generation is None:
+        raise GestureError(503, "gateway_protocol", WORDS["gateway_protocol"])
+    if not run.within():  # no frame with effect leaves past the bound
+        raise TimeoutError
+    run.effect(known)  # from here a cut is a 202 with the state known
+    try:
+        await shapes.interrupt(link.conn, link.opened.live_id, generation)
+    except RpcRefused as refused:
+        if refused.reason != "stale_generation":
+            raise
+    run.confirm()
+
+
+async def stop(run: Run) -> Outcome:
+    seen = await _seen(run)
+    if seen.state == "cancelled":
+        return Outcome(seen.state, seen.code)
+    if "stop" not in states.actions_for(seen.state, seen.code) or seen.admission_id is None:
+        raise wrong_state()
+    link = await _opened(run, seen)
+    asked = False
+    async with run.exchange():
+        received = await shapes.receipt(link.conn, link.opened.live_id, seen.admission_id)
+        if received.status == "queued":  # `session.interrupt` would stop another turn
+            raise GestureError(409, "turn_not_started", "le tour n'a pas commencé chez Hermes ; "
+                               "attends ou abandonne-le")
+        if received.status == "started":
+            await _interrupt(run, link, received, Outcome(seen.state, seen.code))
+            asked = True
+    if seen.state == "admitted":  # the wait, still attached, writes the end
+        return Outcome(seen.state, seen.code, 202, asked=asked)
+    return await _follow(run, link, seen, received, asked)
+
+
+async def _follow(run: Run, link: Link, seen: Seen, received: shapes.Receipt,
+                  asked: bool) -> Outcome:
+    """After a stop of an `unknown` message (no wait is attached): read the receipt again for a
+    few seconds and write the end like Relire does."""
+    for poll in range(FOLLOW_POLLS + 1):
+        if received.status == "terminal":
+            return await _final(run, seen, await _read(run, link, seen, received))
+        if received.status == "unknown":
+            return await _recode(run, seen, "turn_lost")
+        if poll == FOLLOW_POLLS:
+            break
+        async with run.exchange():
+            await run.env.clock.sleep(FOLLOW_EVERY)
+            if not run.within():  # the sleep may have used up the bound
+                raise TimeoutError
+            received = await shapes.receipt(link.conn, link.opened.live_id, seen.admission_id)
+    return Outcome(seen.state, seen.code, 202, asked=asked)
+
+
+async def _resolve(run: Run, link: Link, seen: Seen, received: shapes.Receipt) -> shapes.Receipt:
+    generation = received.execution_generation
+    if generation is None:
+        raise GestureError(503, "gateway_protocol", WORDS["gateway_protocol"])
+    if not run.within():  # no frame with effect leaves past the bound
+        raise TimeoutError
+    run.effect(Outcome(seen.state, seen.code))
+    resolved = await shapes.resolve_unknown(link.conn, link.opened.live_id, seen.admission_id,
+                                            generation)
+    run.confirm()
+    if resolved.status != "terminal":  # nothing is written: Clore again reads it
+        raise Accepted
+    return resolved
+
+
+async def resolve_lost(run: Run) -> Outcome:
+    seen = await _seen(run)
+    if seen.state in DONE["resolve_lost"]:
+        return Outcome(seen.state, seen.code)
+    if ("resolve_lost" not in states.actions_for(seen.state, seen.code)
+            or seen.admission_id is None):
+        raise wrong_state()
+    link = await _opened(run, seen)
+    done = None
+    async with run.exchange():
+        received = await shapes.receipt(link.conn, link.opened.live_id, seen.admission_id)
+        if received.status in ("queued", "started"):
+            raise GestureError(409, "turn_not_lost", "le tour n'est plus perdu chez Hermes ; "
+                               "abandonne-le ou attends")
+        if received.status == "unknown":
+            received = await _resolve(run, link, seen, received)
+    if received.outcome == "completed":  # only a completed turn can hold a reply to keep
+        done = await _read(run, link, seen, received)
+    if done is None or done.state != "answered":
+        done = Conclusion("lost", None, None, ())  # nothing is stored, the thread is free
+
+    def record(written: str | None) -> Outcome | None:
+        return None if written is None else Outcome(written, None, wrote=True)
+
+    await run.write(lambda session: turns.settle(
+        session, run.message_id, "unknown", seen.admission_id, done, current="turn_lost"), record)
+    return run.progress.done or await _answer(run)
+
+
 BODIES["readback"] = readback
+BODIES["stop"] = stop
+BODIES["resolve_lost"] = resolve_lost

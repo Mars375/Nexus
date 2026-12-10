@@ -51,6 +51,12 @@ class Sim:
         self.creates: list[dict] = []
         self.submits: list[dict] = []
         self.admission: dict = {"admission_id": AID, "status": "queued"}
+        self.interrupts: list[dict] = []  # the params of each `session.interrupt`
+        self.resolves: list[dict] = []  # the params of each `prompt.resolve_unknown`
+        self.resolution: dict = {"status": "terminal", "outcome": "completed"}
+        # The receipts that replace `receipts` once the call is made (None: unchanged).
+        self.after_interrupt: list[dict] | None = None
+        self.after_resolve: list[dict] | None = None
 
     async def respond(self, ws, frame: dict) -> None:
         method = frame["method"]
@@ -93,8 +99,20 @@ class Sim:
         elif method == "session.transcript":
             self.transcripts += 1
             await self._send(ws, frame, result=self._page(frame["params"]))
+        elif method == "session.interrupt":
+            self.interrupts.append(frame["params"])
+            self._replay(self.after_interrupt)
+            await self._send(ws, frame, result={"execution_state": "idle"})
+        elif method == "prompt.resolve_unknown":
+            self.resolves.append(frame["params"])
+            self._replay(self.after_resolve)
+            await self._send(ws, frame, result={"admission_id": AID} | self.resolution)
         else:  # session.detach
             await self._send(ws, frame, result={})
+
+    def _replay(self, receipts: list[dict] | None) -> None:
+        if receipts is not None:
+            self.receipts, self.polls = receipts, 0
 
     def _page(self, params: dict) -> dict:
         rows = self.sessions[self.lives[params["session_id"]]]
