@@ -118,18 +118,21 @@ def test_an_agent_is_refused_before_the_lookup(client):
     assert state_of(client, held) == ("unknown", "reply_timeout")
 
 
-def test_served_actions_offer_abandon_retry_and_readback_only(client):
+def test_served_actions_follow_the_table_of_the_spec(client):
     chat = new_thread(client)
     held = seed_out(client, chat, "unknown", code="submit_lost")  # no admission: abandon alone
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == ["abandon"]
     assert client.get(f"/api/chats/messages/nx-chatmsg-{held}").json()["actions"] == ["abandon"]
     read = seed_out(client, new_thread(client), "unknown", code="reply_timeout")  # PR 4b
     assert client.get(f"/api/chats/messages/nx-chatmsg-{read}").json()["actions"] == [
-        "readback", "abandon"]
+        "readback", "stop", "abandon"]
+    lost = seed_out(client, new_thread(client), "unknown", code="turn_lost")  # PR 4c
+    assert client.get(f"/api/chats/messages/nx-chatmsg-{lost}").json()["actions"] == [
+        "resolve_lost", "abandon"]
     abandon(client, held)
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == []
     other = seed_out(client, new_thread(client), "admitted")
-    assert client.get(f"/api/chats/messages/nx-chatmsg-{other}").json()["actions"] == []
+    assert client.get(f"/api/chats/messages/nx-chatmsg-{other}").json()["actions"] == ["stop"]
     failed = seed_out(client, new_thread(client), "failed", code="gateway_down")  # PR 4a
     assert client.get(f"/api/chats/messages/nx-chatmsg-{failed}").json()["actions"] == ["retry"]
 

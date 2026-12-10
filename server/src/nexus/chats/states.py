@@ -2,7 +2,7 @@
 
 `actions_for` is the table of §7.2; `served` filters it by `AVAILABLE_ACTIONS`, the gestures
 whose route exists in this build: `abandon` since PR 3 (G19), `retry` since PR 4a, `readback`
-since PR 4b, the rest with the next PR of PR 4, so the interface never offers a gesture it
+since PR 4b, `stop` and `resolve_lost` since PR 4c, so the interface never offers a gesture it
 cannot perform. The transitions are in `transitions`.
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 ACTIONS = ("retry", "readback", "stop", "resolve_lost", "abandon")
 # Only the codes that hold an admission can be read back (H6): without one no read finds the turn.
 READBACK_CODES = frozenset({"reply_timeout", "foreign_rows"})
-AVAILABLE_ACTIONS: frozenset[str] = frozenset({"abandon", "retry", "readback"})
+AVAILABLE_ACTIONS: frozenset[str] = frozenset(ACTIONS)
 
 
 def actions_for(state: str, code: str | None) -> tuple[str, ...]:
