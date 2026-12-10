@@ -88,8 +88,10 @@ def retry_message(chat_msg_ref: str, request: Request, session: SessionDep,
             return _after_refusal(session, message_id)
     log.info("chat : message nx-chatmsg-%d réessayé par %s", message_id, actor)
     try:
-        return api.message_out(session.get(ChatMessage, message_id, populate_existing=True),
-                               now())
+        stored = session.get(ChatMessage, message_id, populate_existing=True)
     except SQLAlchemyError:  # committed: never an error after a durable change
         session.rollback()
+        stored = None
+    if stored is None:  # unreadable, or deleted with its thread right after the commit
         return requeued.model_copy(update={"measured_at": now()})
+    return api.message_out(stored, now())

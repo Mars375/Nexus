@@ -387,3 +387,23 @@ def test_a_take_that_came_back_late_keeps_its_submitted_at(client, monkeypatch):
     with client.app.state.sessionmaker() as session:
         assert turns.after_frame(session, failed, "failed", "gateway_timeout")
     assert row(client, failed).submitted_at == later  # it did reach `submitting`
+
+
+def test_a_thread_deleted_after_the_retry_committed_still_answers_queued(client, monkeypatch):
+    # A queued message may be deleted with its thread right after the commit: the answer says
+    # what was validated (200 `queued`), never a 500 after a durable change.
+    chat = new_thread(client)
+    failed = failed_at(client, chat)
+    real = retry_ledger.RetryLedger.record
+
+    def record_then_delete(self, at):
+        real(self, at)
+        raw(client, "DELETE FROM chat_threads WHERE id = :id",
+            id=int(chat.removeprefix("nx-chat-")))
+
+    monkeypatch.setattr(retry_ledger.RetryLedger, "record", record_then_delete)
+    res = retry(client, failed)
+    assert res.status_code == 200, res.text
+    assert (res.json()["id"], res.json()["state"], res.json()["state_code"]) == (
+        f"nx-chatmsg-{failed}", "queued", None)
+    assert scalar(client, "SELECT count(*) FROM chat_messages") == 0
