@@ -118,11 +118,14 @@ def test_an_agent_is_refused_before_the_lookup(client):
     assert state_of(client, held) == ("unknown", "reply_timeout")
 
 
-def test_served_actions_offer_abandon_and_retry_only(client):
+def test_served_actions_offer_abandon_retry_and_readback_only(client):
     chat = new_thread(client)
-    held = seed_out(client, chat, "unknown", code="reply_timeout")
+    held = seed_out(client, chat, "unknown", code="submit_lost")  # no admission: abandon alone
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == ["abandon"]
     assert client.get(f"/api/chats/messages/nx-chatmsg-{held}").json()["actions"] == ["abandon"]
+    read = seed_out(client, new_thread(client), "unknown", code="reply_timeout")  # PR 4b
+    assert client.get(f"/api/chats/messages/nx-chatmsg-{read}").json()["actions"] == [
+        "readback", "abandon"]
     abandon(client, held)
     assert client.get(f"/api/chats/{chat}").json()["pending_actions"] == []
     other = seed_out(client, new_thread(client), "admitted")

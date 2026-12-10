@@ -131,6 +131,10 @@ class Run:
         if failed is not None:
             self._fail(failed)
 
+    def within(self) -> bool:
+        """Whether the bound of the exchanges is not reached yet (asked before each frame)."""
+        return asyncio.get_running_loop().time() < self._deadline
+
     def _fail(self, failed: str) -> None:
         progress = self.progress
         if progress.done is not None or (progress.known is not None and (
