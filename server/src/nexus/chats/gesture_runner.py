@@ -116,6 +116,8 @@ class Run:
         answers. After a commit, or a frame with effect, a cut or the bound is `Accepted` (the
         commit first); a refusal is too once the frame with effect came back (`confirm`), never
         before: a refused frame did nothing."""
+        if asyncio.get_running_loop().time() >= self._deadline:
+            self._fail("gateway_timeout")  # the cut would only come at the next turn of the loop
         failed = None
         try:
             async with asyncio.timeout_at(self._deadline):
@@ -126,12 +128,14 @@ class Run:
             failed = "gateway_refused"
         except TimeoutError:
             failed = "gateway_timeout"
-        if failed is None:
-            return
+        if failed is not None:
+            self._fail(failed)
+
+    def _fail(self, failed: str) -> None:
         progress = self.progress
         if progress.done is not None or (progress.known is not None and (
                 failed != "gateway_refused" or progress.confirmed)):
-            raise Accepted  # raised here, outside the `except`: no received value in its context
+            raise Accepted  # never inside an `except`: no received value in its context
         raise GestureError(503, failed, WORDS[failed])
 
     async def open(self, stored_id: str) -> Link:
@@ -235,11 +239,14 @@ async def execute(worker: ChatWorker, message_id: int, body: Body) -> Outcome:
         result = run.accepted()
     except BaseException as caught:  # noqa: BLE001 - re-raised below, after the cleanup
         error = caught
-        if isinstance(caught, Exception) and run.progress.done is not None:
-            # A committed change is never answered with a failure: the commit is the answer.
+        progress = run.progress
+        if isinstance(caught, Exception) and (
+                progress.done is not None or (progress.known is not None and progress.confirmed)):
+            # A committed change, or a frame with effect that came back, is never answered with
+            # a failure: the commit, else the known state (202), is the answer.
             if not isinstance(caught, GestureError):
                 log.error("chat : geste échoué (%s)", type(caught).__name__)
-            result, error = run.progress.done, None
+            result, error = run.accepted(), None
     try:
         await run.release()
     except (Exception, asyncio.CancelledError):  # noqa: BLE001, S110 - the answer is computed

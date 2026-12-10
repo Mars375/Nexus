@@ -10,6 +10,7 @@ import pytest
 from chat_worker_support import until
 from chats_support import chat_settings, forbid_processes, marker
 from test_chats_gestures import failure, probe, refusal, run, settled
+from websockets.protocol import State
 from worker_support import SID, Sim
 
 from nexus.chats import gateway_shapes as shapes
@@ -387,3 +388,126 @@ def test_handoff_without_a_connection_or_twice_is_a_programming_error(client, se
         await settled(h)
 
     run(client, settings, Sim(), scenario)
+
+
+# --- last round: the bound before an exchange, the close under a stop, a write that fails ----
+
+
+def test_no_frame_leaves_once_the_bound_has_passed(client, settings, monkeypatch):
+    monkeypatch.setattr(runner, "GESTURE_SECONDS", 0.2)
+
+    async def body(gesture):
+        await gesture.open(SID)
+        await asyncio.sleep(0.4)  # a long write: the bound passes outside any exchange
+        async with gesture.exchange():
+            await shapes.receipt(gesture.link.conn, gesture.link.opened.live_id, "adm-1")
+        raise AssertionError("not reached")
+
+    probe(monkeypatch, body)
+
+    async def scenario(h):
+        error = await failure(h.worker.gesture(1, "probe"))
+        assert refusal(error) == (503, "gateway_timeout")
+        assert "prompt.receipt" not in h.methods()
+
+    run(client, settings, Sim(), scenario)
+
+
+def test_an_exchange_past_the_bound_keeps_the_commit_or_the_known_state(
+        client, settings, monkeypatch):
+    monkeypatch.setattr(runner, "GESTURE_SECONDS", 0.2)
+
+    async def after_commit(gesture):
+        await gesture.write(lambda _s: 1, lambda _r: DONE)
+        await asyncio.sleep(0.3)
+        async with gesture.exchange():
+            raise AssertionError("no exchange starts")
+
+    async def after_effect(gesture):
+        gesture.effect(UNKNOWN)
+        await asyncio.sleep(0.3)
+        async with gesture.exchange():
+            raise AssertionError("no exchange starts")
+
+    async def scenario(h):
+        probe(monkeypatch, after_commit)
+        assert await h.worker.gesture(1, "probe") == DONE
+        probe(monkeypatch, after_effect)
+        assert await h.worker.gesture(1, "probe") == Outcome("unknown", "reply_timeout",
+                                                             status=202)
+
+    run(client, settings, Sim(), scenario)
+
+
+def test_a_stop_during_the_close_still_closes_the_socket(client, settings, monkeypatch):
+    # The gateway stops reading after the detach, so the closing handshake waits for its
+    # timeout: a stop that cancels the gesture there must not leave the transport open.
+    sim, paused = Sim(), asyncio.Event()
+
+    async def after_detach(ws, _frame):
+        ws.transport.pause_reading()
+        paused.set()
+        return False
+
+    sim.hooks["session.detach"] = after_detach
+
+    sockets = []
+
+    async def body(gesture):
+        await gesture.open(SID)
+        sockets.append(gesture.link.conn._ws)
+        return UNKNOWN
+
+    probe(monkeypatch, body)
+
+    async def scenario(h):
+        task = asyncio.create_task(h.worker.gesture(1, "probe"))
+        await asyncio.wait_for(paused.wait(), 5)
+        await asyncio.sleep(0.2)  # the gesture is in `close`, waiting for the peer
+        await h.worker.stop()
+        # The peer reads nothing any more: only our own state tells whether we closed it.
+        assert sockets[0].state is State.CLOSED
+        assert await task == UNKNOWN
+
+    run(client, settings, sim, scenario)
+
+
+def broken_first_write(client, settings, monkeypatch, *, confirmed: bool, effect: bool = True):
+    async def body(gesture):
+        if effect:
+            gesture.effect(UNKNOWN)
+        if confirmed:
+            gesture.confirm()
+
+        def broken(_session):
+            raise RuntimeError("write failed")
+
+        await gesture.write(broken, lambda _r: DONE)
+
+    probe(monkeypatch, body)
+    seen = []
+
+    async def scenario(h):
+        try:
+            seen.append(await h.worker.gesture(1, "probe"))
+        except Exception as error:  # noqa: BLE001
+            seen.append(error)
+
+    run(client, settings, Sim(), scenario)
+    return seen[0]
+
+
+def test_a_write_that_fails_after_a_confirmed_effect_is_a_202_with_the_known_state(
+        client, settings, monkeypatch, caplog):
+    with caplog.at_level(logging.DEBUG):
+        found = broken_first_write(client, settings, monkeypatch, confirmed=True)
+    assert found == Outcome("unknown", "reply_timeout", status=202)
+    assert "chat : geste échoué (RuntimeError)" in caplog.text
+
+
+@pytest.mark.parametrize(("confirmed", "effect"), [(False, True), (False, False)])
+def test_a_write_that_fails_without_a_confirmed_effect_lets_the_error_rise(
+        client, settings, monkeypatch, confirmed, effect):
+    found = broken_first_write(client, settings, monkeypatch, confirmed=confirmed,
+                               effect=effect)
+    assert isinstance(found, RuntimeError)
