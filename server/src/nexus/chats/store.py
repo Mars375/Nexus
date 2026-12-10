@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from nexus.chats import queries
 from nexus.chats.compose import Composed
 from nexus.chats.models import TITLE_MAX, ChatMessage, ChatThread
+from nexus.chats.retry_ledger import RetryLedger
 from nexus.clock import now
 from nexus.conversations import masking
 
@@ -70,7 +71,7 @@ def _turn_unsettled() -> Refusal:
                    "discussion : le tour précédent est dans un état inconnu ; règle-le d'abord")
 
 
-def _capacity() -> Refusal:
+def capacity() -> Refusal:
     return Refusal(409, "chat_capacity",
                    f"discussions : {CAPACITY} tours en cours au plus ; réessaie plus tard")
 
@@ -112,27 +113,34 @@ def replay(session: Session, thread_id: int, client_key: str, masked: str
     return found
 
 
-def _holder_refusal(holder: ChatMessage | None) -> Refusal:
+def holder_refusal(holder: ChatMessage | None) -> Refusal:
     if holder is not None and holder.state == "unknown":
         return _turn_unsettled()
     return reply_pending()
 
 
-def _check_rate(session: Session, at: datetime, allowed: int) -> None:
-    count, oldest = queries.sent_since(session, at.astimezone(UTC) - RATE_WINDOW)
+def check_rate(session: Session, at: datetime, allowed: int,
+               retries: RetryLedger | None = None) -> None:
+    """Refuse when the lines of the hour, plus the retries of the ledger, exceed `allowed`."""
+    cutoff = at.astimezone(UTC) - RATE_WINDOW
+    count, oldest = queries.sent_since(session, cutoff)
+    if retries is not None:
+        again = retries.since(cutoff)
+        count += len(again)
+        oldest = min([oldest, *again] if oldest is not None else again, default=None)
     if count > allowed:
         raise _rate_limited(oldest, at)
 
 
-def check_turn(session: Session, thread_id: int) -> None:
+def check_turn(session: Session, thread_id: int, retries: RetryLedger | None = None) -> None:
     """The refusals of state read before any write (N3, steps 10 to 12; N8): a message in
     progress in this thread, 4 turns in progress, 30 sends in the hour."""
     holder = queries.pending_of(session, thread_id)
     if holder is not None:
-        raise _holder_refusal(holder)
+        raise holder_refusal(holder)
     if queries.in_flight(session) >= CAPACITY:
-        raise _capacity()
-    _check_rate(session, now(), RATE_MAX - 1)
+        raise capacity()
+    check_rate(session, now(), RATE_MAX - 1, retries)
 
 
 def _lost(session: Session, thread_id: int, client_key: str, masked: str) -> ChatMessage:
@@ -143,11 +151,11 @@ def _lost(session: Session, thread_id: int, client_key: str, masked: str) -> Cha
     if queries.get_thread(session, thread_id) is None:
         raise ThreadGone  # deleted between the read and the INSERT (foreign key)
     # The message in progress may already have settled: `reply_pending`, the view reads again.
-    raise _holder_refusal(queries.pending_of(session, thread_id))
+    raise holder_refusal(queries.pending_of(session, thread_id))
 
 
 def enqueue(session: Session, thread_id: int, actor: str, composed: Composed,
-            client_key: str) -> tuple[ChatMessage, bool]:
+            client_key: str, retries: RetryLedger | None = None) -> tuple[ChatMessage, bool]:
     """Write the outgoing message `queued`, then count under the write lock (N9). Returns the
     message and whether it was just created (False: a replay that won the race)."""
     at = now()
@@ -162,8 +170,8 @@ def enqueue(session: Session, thread_id: int, actor: str, composed: Composed,
         return _lost(session, thread_id, client_key, composed.masked), False
     try:
         if queries.in_flight(session) > CAPACITY:
-            raise _capacity()
-        _check_rate(session, at, RATE_MAX)
+            raise capacity()
+        check_rate(session, at, RATE_MAX, retries)
     except Refusal:
         session.rollback()
         raise
@@ -208,7 +216,8 @@ def mark_restart(factory: sessionmaker[Session]) -> int:
         result = session.execute(
             update(ChatMessage)
             .where(ChatMessage.direction == "out", ChatMessage.state == "queued")
-            .values(state="failed", state_code="restart_not_sent", settled_at=now())
+            .values(state="failed", state_code="restart_not_sent", settled_at=now(),
+                    submitted_at=None)  # a retry anchor does not outlive `queued`
             .execution_options(synchronize_session=False))
         count = result.rowcount or 0
     if count:

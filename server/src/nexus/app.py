@@ -27,9 +27,11 @@ from nexus.auth import tokens
 from nexus.auth.deps import Authenticated
 from nexus.auth.tickets import TicketStore
 from nexus.chats import api as chats_api
+from nexus.chats import api_gestures as chats_api_gestures
 from nexus.chats import api_send as chats_api_send
 from nexus.chats import channel as chats_channel
 from nexus.chats import loop as chats_loop
+from nexus.chats import retry_ledger as chats_retry_ledger
 from nexus.chats import store as chats_store
 from nexus.chats import turns as chats_turns
 from nexus.chats.settings import gateway_enabled
@@ -216,6 +218,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.chat_channel = chats_channel.ChannelProbe()  # `attach` at most once a minute (G12)
+    app.state.chat_retries = chats_retry_ledger.RetryLedger()  # retries of the hour (PR 4a, H2)
     # Empty by default: no executor is wired in this build (ADR-023, lot B), dispatching is a 409.
     app.state.adapters = AdapterRegistry()
     codex.register_configured(app.state.adapters, settings)
@@ -232,6 +235,7 @@ def create_app(
     # The native chat (ADR-027): humans only too; reads, then writes (fixed paths first).
     app.include_router(chats_api.router)
     app.include_router(chats_api_send.router)
+    app.include_router(chats_api_gestures.router)
     # WebSocket: single-use ticket (#57); POST /api/ws-ticket itself requires a token.
     app.include_router(live.router)
 

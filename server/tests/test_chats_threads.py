@@ -155,8 +155,9 @@ def current(client, chat) -> dict | None:
     res = client.get(f"/api/chats/{chat}")
     assert res.status_code == 200, res.text
     found = res.json()["current_outgoing"]
-    unknown = found is not None and found["state"] == "unknown"
-    assert res.json()["pending_actions"] == (["abandon"] if unknown else [])  # C22
+    served = {"unknown": ["abandon"], "failed": ["retry"]}  # C22, then PR 4a
+    state = None if found is None else found["state"]
+    assert res.json()["pending_actions"] == served.get(state, [])
     assert not any(name in res.json() for name in HIDDEN)
     return found
 

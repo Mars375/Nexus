@@ -124,12 +124,17 @@ def read_message_place(chat_msg_ref: str, session: SessionDep) -> ChatPlaceOut:
         raise http.message_not_found()
     message, thread = found
     outgoing = message.direction == "out"
+    latest = True
+    if outgoing and message.state == "failed":  # only a retry depends on it (H10)
+        with http.db_errors("place"):
+            latest = queries.is_latest_outgoing(session, thread.id, message.id)
     return ChatPlaceOut(
         message=message.ref, thread=thread.ref,
         thread_cursor=thread_cursor(message.at, message.id), direction=message.direction,
         state=message.state if outgoing else None,
         state_code=message.state_code if outgoing else None,
-        actions=states.served(message.state, message.state_code) if outgoing else None,
+        actions=states.served(message.state, message.state_code, latest=latest)
+        if outgoing else None,
         source=http.SOURCE, measured_at=now())
 
 

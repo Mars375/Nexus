@@ -35,16 +35,24 @@ def test_other_states_have_no_gesture(state):
     assert states.actions_for(state, "reply_timeout") == ()
 
 
-def test_only_abandon_is_served_until_pr_4():
-    # Case 46 updated (C22): the route `abandon` exists since PR 3; the other gestures come
-    # with PR 4 and are never offered before.
-    assert states.AVAILABLE_ACTIONS == frozenset({"abandon"})
+def test_abandon_and_retry_are_served_until_the_rest_of_pr_4():
+    # PR 4a (R8): the routes `abandon` (PR 3) and `retry` exist; the other gestures come with
+    # the next PRs of PR 4 and are never offered before.
+    assert states.AVAILABLE_ACTIONS == frozenset({"abandon", "retry"})
     for state in STATES:
         for code in UNKNOWN:
-            assert states.served(state, code) == (["abandon"] if state == "unknown" else [])
+            expected = ["abandon"] if state == "unknown" else (
+                ["retry"] if state == "failed" else [])
+            assert states.served(state, code) == expected
+
+
+def test_retry_is_served_on_the_latest_outgoing_message_only():
+    assert states.served("failed", "gateway_down", latest=True) == ["retry"]
+    assert states.served("failed", "gateway_down", latest=False) == []
+    assert states.served("unknown", "reply_timeout", latest=False) == ["abandon"]
 
 
 def test_served_keeps_the_order_and_filters(monkeypatch):
     monkeypatch.setattr(states, "AVAILABLE_ACTIONS", frozenset({"abandon", "readback"}))
     assert states.served("unknown", "reply_timeout") == ["readback", "abandon"]
-    assert states.served("failed", None) == []
+    assert states.served("failed", None) == []  # `retry` is not in the patched set
