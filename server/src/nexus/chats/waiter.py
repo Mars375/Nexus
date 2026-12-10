@@ -32,12 +32,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus.chats import gateway_shapes as shapes
-from nexus.chats import turns
+from nexus.chats import turn_read, turns
 from nexus.chats.gateway_cli import GatewayError
 from nexus.chats.gateway_client import RpcRefused
 from nexus.chats.link import Env, Link, Stopping, note_state, resume_link
 from nexus.chats.models import ChatMessage, ChatThread
-from nexus.chats.turn_rows import Conclusion, attribute, conclude
 from nexus.conversations import refs
 
 log = logging.getLogger("nexus.chats")
@@ -184,22 +183,11 @@ class Waiter:
 
     async def _conclude(self, row: Watched, received: shapes.Receipt) -> bool:
         """The rows of the turn, read again from the start cursor kept in the database."""
-        pages, cut = [], False
-        cursor = row.cursor
+        pages, cut = None, False
         try:
-            for _ in range(PAGES_MAX):
-                if self._left(row) <= 0:
-                    break
-                page = await shapes.transcript(self.link.conn, self.link.opened.live_id, cursor)
-                pages.append(page)
-                if not page.rows:
-                    break
-                if page.next_cursor is None:
-                    pages = None  # a page of rows with nowhere to go on: not attributable
-                    break
-                cursor = page.next_cursor
-            else:
-                pages = None  # more pages than the bound: not attributable either
+            pages = await turn_read.read_rows(
+                self.link.conn, self.link.opened.live_id, row.cursor, pages_max=PAGES_MAX,
+                going=lambda: self._left(row) > 0)
         except GatewayError:
             cut = True
         except RpcRefused:
@@ -210,8 +198,8 @@ class Waiter:
         if self._left(row) <= 0:  # the rows came too late: nothing is stored as an answer
             await self._unknown(row, "reply_timeout")
             return True
-        done = (Conclusion("unknown", "foreign_rows", None, ()) if pages is None
-                else conclude(received, attribute(pages, row.body)))
+        done = turn_read.conclusion(received, pages, row.body)
+
         def write(session: Session) -> tuple[str | None, str | None]:
             # The last look at the deadline, under the lock: the wait for it may have been long.
             if self._left(row) <= 0:
