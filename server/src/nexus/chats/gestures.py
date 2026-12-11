@@ -184,7 +184,8 @@ async def _read(run: Run, link: Link, seen: Seen, received: shapes.Receipt) -> C
     async with run.exchange():
         pages = await turn_read.read_rows(link.conn, link.opened.live_id, seen.cursor,
                                           going=run.within)
-        pass
+        if not run.within():  # the reading stopped at the bound: not a whole turn
+            raise TimeoutError
     return turn_read.conclusion(received, pages, seen.body)
 
 

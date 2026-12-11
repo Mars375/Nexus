@@ -362,6 +362,38 @@ def test_the_wait_expiring_during_a_stop_leaves_the_message_unknown_then_readabl
     assert state(client, mid) == ("cancelled", "turn_interrupted")
 
 
+def allow(monkeypatch, count: int) -> None:
+    """`Run.within` is true for its first `count` calls, then the bound is used up."""
+    calls = []
+    monkeypatch.setattr(runner.Run, "within", lambda self: not calls.append(1) and (
+        len(calls) <= count))
+
+
+def test_a_bound_used_up_while_reading_the_rows_writes_nothing_and_is_a_503(
+        client, settings, monkeypatch):
+    allow(monkeypatch, 1)  # the first page is read, the bound ends before the next one
+    sim = Sim()
+    sim.receipts = [{"status": "terminal", "outcome": "completed"}]
+    mid = seeded(client, sim, "unknown", "reply_timeout")
+    harness, out = stop(client, settings, sim, mid)
+    assert refusal(out) == (503, "gateway_timeout") and sim.interrupts == []
+    assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
+    assert harness.open_connections() == 0
+
+
+def test_a_bound_used_up_while_reading_the_rows_after_the_frame_is_a_202(
+        client, settings, monkeypatch):
+    allow(monkeypatch, 3)  # the interruption, the follow, the first page; then no more
+    sim = Sim()
+    sim.receipts = [STARTED]
+    sim.after_interrupt = INTERRUPTED
+    mid = seeded(client, sim, "unknown", "reply_timeout")
+    _harness, out = stop(client, settings, sim, mid)
+    assert out == Outcome("unknown", "reply_timeout", 202)
+    assert len(sim.interrupts) == 1
+    assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
+
+
 def test_the_worker_stopping_after_the_interruption_is_a_202(client, settings):
     sim, stuck = Sim(), asyncio.Event()
     sim.receipts = [STARTED]

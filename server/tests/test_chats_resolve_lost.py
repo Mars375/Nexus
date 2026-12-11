@@ -163,6 +163,32 @@ def test_a_bound_used_up_before_the_frame_sends_none(client, settings, monkeypat
     assert state(client, mid) == ("unknown", "turn_lost") and harness.open_connections() == 0
 
 
+def allow(monkeypatch, count: int) -> None:
+    """`Run.within` is true for its first `count` calls, then the bound is used up."""
+    calls = []
+    monkeypatch.setattr(runner.Run, "within", lambda self: not calls.append(1) and (
+        len(calls) <= count))
+
+
+@pytest.mark.parametrize(("receipt", "count", "expected"), [
+    (LOST, 2, Outcome("unknown", "turn_lost", 202)),  # the frame left: the known state
+    ({"status": "terminal", "outcome": "completed"}, 1, None),  # no frame: a 503
+])
+def test_a_bound_used_up_while_reading_the_rows_never_hides_a_reply(
+        client, settings, monkeypatch, receipt, count, expected):
+    allow(monkeypatch, count)  # the first page is read, the bound ends before the next one
+    sim = Sim()
+    sim.receipts = [receipt]
+    mid = seeded(client, sim, replies=("réponse produite",))
+    harness, out = close(client, settings, sim, mid)
+    if expected is None:
+        assert refusal(out) == (503, "gateway_timeout")
+    else:
+        assert out == expected
+    assert state(client, mid) == ("unknown", "turn_lost") and inbound(client) == 0
+    assert harness.open_connections() == 0
+
+
 def test_a_cut_after_the_frame_is_a_202_with_the_known_state(client, settings):
     sim = Sim()
     sim.receipts = [LOST]
