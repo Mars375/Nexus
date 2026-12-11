@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 from datetime import timedelta
 
+from chat_worker_support import Harness, until
 from chats_support import chat_settings, forbid_processes
 from conftest import ActorClient, tailscale_json
 from sender_support import VirtualClock
@@ -37,6 +38,28 @@ async def attempt(worker, message_id: int, kind: str = "readback"):
         return await worker.gesture(message_id, kind)
     except GestureError as error:
         return error
+
+
+def drive(client, settings, sim, scenario, **options):
+    """A worker on the scripted Hermes: the scenario runs, then the connections must close (or
+    be a wait's). Returns the harness."""
+    async def main():
+        async with Harness(client, settings, sim, **options) as harness:
+            await scenario(harness)
+            await until(lambda: harness.open_connections() == 0 or harness.worker.waiting,
+                        "the connections of the gesture are closed")
+            return harness
+    return asyncio.run(main())
+
+
+def gesture(client, settings, sim, mid, kind, **options):
+    """Run one gesture; returns the harness and the outcome (or its `GestureError`)."""
+    box = {}
+
+    async def scenario(h):
+        box["out"] = await attempt(h.worker, mid, kind)
+
+    return drive(client, settings, sim, scenario, **options), box["out"]
 
 
 @contextmanager

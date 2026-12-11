@@ -62,12 +62,14 @@ assert set(WORDS) == BEFORE_FRAME | {"gateway_refused"}
 class Outcome:
     """What a gesture answers: the state and code of the message. `status` 202: a frame with
     effect or a commit may not be visible whole, the state is the one known. `wrote`: this
-    gesture changed the message (the log line, the idempotent answers do not)."""
+    gesture changed the message (the log line, the idempotent answers do not). `asked`: a stop
+    was sent to Hermes without the message changing (the log line of that gesture)."""
 
     state: str
     code: str | None
     status: int = 200
     wrote: bool = False
+    asked: bool = False
 
 
 class GestureError(Exception):

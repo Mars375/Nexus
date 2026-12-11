@@ -155,7 +155,8 @@ def current(client, chat) -> dict | None:
     res = client.get(f"/api/chats/{chat}")
     assert res.status_code == 200, res.text
     found = res.json()["current_outgoing"]
-    served = {"unknown": ["readback", "abandon"], "failed": ["retry"]}  # C22, PR 4a, 4b
+    # C22, PR 4a, 4b, 4c: the code of the held message is `reply_timeout`.
+    served = {"unknown": ["readback", "stop", "abandon"], "failed": ["retry"]}
     state = None if found is None else found["state"]
     assert res.json()["pending_actions"] == served.get(state, [])
     assert not any(name in res.json() for name in HIDDEN)
