@@ -110,16 +110,23 @@ def in_background(call):
 def barrier_hook():
     """A hook of the scripted Hermes that stops a frame until `release()` is called from the test
     thread; `entered` is set when the frame has arrived."""
-    entered, state = threading.Event(), {}
+    entered, released, state = threading.Event(), threading.Event(), {}
 
     async def hook(_ws, _frame):
         state["loop"] = asyncio.get_running_loop()
         state["gate"] = asyncio.Event()
         entered.set()
+        if released.is_set():  # released before the frame arrived: nothing to wait for
+            state["gate"].set()
         await state["gate"].wait()
         return False
 
     def release() -> None:
-        state["loop"].call_soon_threadsafe(state["gate"].set)
+        """Safe before, during or after the frame: `released` is set first, the hook reads it
+        after publishing its gate, so one of the two sides always opens the gate."""
+        released.set()
+        loop, gate = state.get("loop"), state.get("gate")
+        if loop is not None and gate is not None:
+            loop.call_soon_threadsafe(gate.set)
 
     return hook, entered, release
