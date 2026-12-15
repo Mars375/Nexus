@@ -29,12 +29,16 @@ def test_a_served_gesture_is_never_a_wrong_state(tmp_path, monkeypatch, action):
     with live(tmp_path, monkeypatch, sim) as (client, rig, _worker):
         for index, (name, code) in enumerate(WHERE):
             if name == "failed":  # a failed message never held an admission
-                mid = seed_out(client, new_thread(client), name, code=code)
+                chat = new_thread(client)
+                mid = seed_out(client, chat, name, code=code)
             else:
-                mid = seed_wait(client, sim, state=name, code=code, at=START,
-                                sid=f"20261208_101500_{index:06x}")[1]
+                chat, mid = seed_wait(client, sim, state=name, code=code, at=START,
+                                      sid=f"20261208_101500_{index:06x}")
             place = client.get(f"/api/chats/messages/nx-chatmsg-{mid}").json()
             assert place["actions"] == states.served(name, code)  # the table, nothing else
+            if (name, code) == ("unknown", "turn_lost"):  # the thread says the same, in order
+                thread = client.get(f"/api/chats/{chat}").json()
+                assert thread["pending_actions"] == ["resolve_lost", "abandon"]
             res = client.post(f"/api/chats/messages/nx-chatmsg-{mid}/{ROUTES[action]}")
             refused = res.status_code == 409 and detail(res)["code"] == "wrong_state"
             if action in place["actions"]:

@@ -98,6 +98,7 @@ class Progress:
     done: Outcome | None = None  # a change this gesture committed
     known: Outcome | None = None  # the state known when a frame with effect left
     confirmed: bool = False  # the frame with effect came back: later refusals are not its own
+    asked: bool = False  # a stop was accepted by Hermes: kept by every 202 exit (the log line)
 
 
 Body = Callable[["Run"], Awaitable[Outcome]]
@@ -217,7 +218,8 @@ class Run:
         if self.progress.done is not None:
             return self.progress.done
         if self.progress.known is not None:
-            return replace(self.progress.known, status=202, wrote=False)
+            return replace(self.progress.known, status=202, wrote=False,
+                           asked=self.progress.asked)
         raise stopping()
 
     def accepted(self) -> Outcome:
@@ -225,7 +227,7 @@ class Run:
         state (202)."""
         if self.progress.done is not None:
             return self.progress.done
-        return replace(self.progress.known, status=202, wrote=False)
+        return replace(self.progress.known, status=202, wrote=False, asked=self.progress.asked)
 
     async def release(self) -> None:
         """Detach (unless cancelled) then close: the socket is always closed."""

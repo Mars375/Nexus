@@ -46,6 +46,7 @@ def drive(client, settings, sim, scenario, **options):
     async def main():
         async with Harness(client, settings, sim, **options) as harness:
             await scenario(harness)
+            assert sim.misaimed == []  # no frame with effect aimed at another session
             await until(lambda: harness.open_connections() == 0 or harness.worker.waiting,
                         "the connections of the gesture are closed")
             return harness

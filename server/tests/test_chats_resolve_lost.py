@@ -49,7 +49,8 @@ def test_the_generation_read_just_before_is_sent_and_the_turn_is_lost(client, se
     mid = seeded(client, sim)
     harness, out = close(client, settings, sim, mid)
     assert out == Outcome("lost", None, wrote=True)
-    assert sim.resolves == [{"session_id": sim.resolves[0]["session_id"], "admission_id": AID,
+    assert len(sim.lives) == 1  # one connection: the live id Hermes gave at the resume
+    assert sim.resolves == [{"session_id": next(iter(sim.lives)), "admission_id": AID,
                              "execution_generation": 3}]
     assert state(client, mid) == ("lost", None) and inbound(client) == 0
     assert scalar(client, "SELECT settled_at FROM chat_messages WHERE id = :i", i=mid)
@@ -324,8 +325,11 @@ def test_a_gesture_in_flight_on_the_message_is_a_409_gesture_pending(client, set
         sim.hooks["prompt.resolve_unknown"] = hold
         first = asyncio.create_task(h.worker.gesture(mid, "resolve_lost"))
         await asyncio.wait_for(entered.wait(), 5)
-        assert refusal(await attempt(h.worker, mid, "resolve_lost")) == (409, "gesture_pending")
-        gate.set()
+        try:
+            assert refusal(await attempt(h.worker, mid, "resolve_lost")) == (
+                409, "gesture_pending")
+        finally:
+            gate.set()  # also when the assertion fails: the first gesture ends, no hang
         assert (await first).state == "answered"
 
     drive(client, settings, sim, scenario)

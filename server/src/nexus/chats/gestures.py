@@ -22,7 +22,8 @@ generation gets `session.interrupt` for that generation only, so the turn of ano
 never stopped (a `stale_generation` refusal means the turn already settled); `queued` is refused
 (`turn_not_started`). The gesture never writes `cancelled` on an `admitted` message: the wait,
 still attached, reads the terminal receipt and writes the end. On `unknown` the receipt is read
-again every `FOLLOW_EVERY` seconds, `FOLLOW_POLLS` times, and the end is written as Relire does.
+again every `FOLLOW_EVERY` seconds for `FOLLOW_SECONDS` in all (calls included), and the end
+is written as Relire does.
 
 Clore (`resolve_lost`, `unknown` `turn_lost`): a `unknown` receipt with a generation gets
 `prompt.resolve_unknown` with that generation; a turn Hermes already settled needs no frame. Only
@@ -32,6 +33,7 @@ is in the table from `turn_lost`.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -51,7 +53,7 @@ IDEMPOTENT = frozenset({"admitted", "answered", "failed_after_submit", "cancelle
 DONE = {"readback": IDEMPOTENT, "stop": frozenset({"cancelled"}),
         "resolve_lost": frozenset({"lost", "answered"})}
 FOLLOW_EVERY = 2.0  # seconds between two receipts read after a stop of an `unknown` message
-FOLLOW_POLLS = 5  # ... ten seconds in all
+FOLLOW_SECONDS = 10.0  # ... on the monotonic clock, pauses and calls together
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,7 @@ async def _interrupt(run: Run, link: Link, received: shapes.Receipt, known: Outc
         if refused.reason != "stale_generation":
             raise
     run.confirm()
+    run.progress.asked = True  # only once Hermes answered: a missing reply is never "asked"
 
 
 async def stop(run: Run) -> Outcome:
@@ -229,20 +232,26 @@ async def stop(run: Run) -> Outcome:
 
 async def _follow(run: Run, link: Link, seen: Seen, received: shapes.Receipt,
                   asked: bool) -> Outcome:
-    """After a stop of an `unknown` message (no wait is attached): read the receipt again for a
-    few seconds and write the end like Relire does."""
-    for poll in range(FOLLOW_POLLS + 1):
+    """After a stop of an `unknown` message (no wait is attached): read the receipt again for
+    `FOLLOW_SECONDS`, calls included (the monotonic clock of the worker), and write the end like
+    Relire does. Each pause and call is bounded by what is left of it; the end is a 202."""
+    clock = run.env.clock
+    end = clock.monotonic() + FOLLOW_SECONDS
+    while True:
         if received.status == "terminal":
             return await _final(run, seen, await _read(run, link, seen, received))
         if received.status == "unknown":
             return await _recode(run, seen, "turn_lost")
-        if poll == FOLLOW_POLLS:
+        left = end - clock.monotonic()
+        if left <= 0:
             break
         async with run.exchange():
-            await run.env.clock.sleep(FOLLOW_EVERY)
-            if not run.within():  # the sleep may have used up the bound
-                raise TimeoutError
-            received = await shapes.receipt(link.conn, link.opened.live_id, seen.admission_id)
+            async with asyncio.timeout(left):
+                await clock.sleep(min(FOLLOW_EVERY, left))
+                if not run.within():  # the sleep may have used up the bound
+                    raise TimeoutError
+                received = await shapes.receipt(link.conn, link.opened.live_id,
+                                                seen.admission_id)
     return Outcome(seen.state, seen.code, 202, asked=asked)
 
 

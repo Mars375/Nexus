@@ -57,6 +57,10 @@ class Sim:
         # The receipts that replace `receipts` once the call is made (None: unchanged).
         self.after_interrupt: list[dict] | None = None
         self.after_resolve: list[dict] | None = None
+        # The session of the last `prompt.receipt` of each connection: a frame with effect must
+        # aim at it. One aimed elsewhere is refused and listed in `misaimed`, not in `interrupts`.
+        self.receipt_sessions: dict[int, str] = {}
+        self.misaimed: list[str] = []
 
     async def respond(self, ws, frame: dict) -> None:
         method = frame["method"]
@@ -93,12 +97,18 @@ class Sim:
             await self._send(ws, frame, result={
                 "session_id": live, "stored_session_id": stored, "subscription_id": "sub-1"})
         elif method == "prompt.receipt":
+            self.receipt_sessions[id(ws)] = frame["params"]["session_id"]
             index = min(self.polls, len(self.receipts) - 1)
             self.polls += 1
             await self._send(ws, frame, result={"admission_id": AID} | self.receipts[index])
         elif method == "session.transcript":
             self.transcripts += 1
             await self._send(ws, frame, result=self._page(frame["params"]))
+        elif method in ("session.interrupt", "prompt.resolve_unknown") and (
+                frame["params"]["session_id"] != self.receipt_sessions.get(id(ws))):
+            self.misaimed.append(method)
+            await self._send(ws, frame, error={"code": -32000, "message": "refused",
+                                               "data": {"reason": "unknown_session"}})
         elif method == "session.interrupt":
             self.interrupts.append(frame["params"])
             self._replay(self.after_interrupt)

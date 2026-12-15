@@ -4,11 +4,13 @@ generation of our admission only, never a write of `cancelled` by the gesture it
 turn, and no answer of failure after the frame with effect."""
 
 import asyncio
+import json
 
 import pytest
 from chat_worker_support import until
 from chats_support import forbid_processes, scalar
 from readback_support import attempt, drive, gesture, settings_of
+from sender_support import VirtualClock
 from worker_support import START, Sim, inbound, seed_wait, state
 
 from nexus.chats import gesture_runner as runner
@@ -17,6 +19,7 @@ from nexus.chats.gesture_runner import Outcome
 
 STARTED = {"status": "started", "execution_generation": 7}
 INTERRUPTED = [{"status": "terminal", "outcome": "interrupted"}]
+APPROVAL = "hermes-approval-41"
 
 
 @pytest.fixture
@@ -64,6 +67,7 @@ def test_stop_interrupts_our_generation_and_the_wait_settles(client, settings):
     assert box["out"] == Outcome("admitted", None, 202, asked=True)  # the gesture wrote nothing
     assert len(box["right_after"]) == 1 and set(box["right_after"][0]) == {
         "session_id", "execution_generation"} and box["right_after"][0]["execution_generation"] == 7
+    assert box["right_after"][0]["session_id"] in sim.lives  # the live id given at a resume
     assert state(client, mid) == ("cancelled", "turn_interrupted")
     assert inbound(client) == 1  # the partial reply is kept, by the wait
     assert "prompt.submit" not in harness.methods() and len(sim.interrupts) == 1
@@ -199,9 +203,70 @@ def test_a_turn_that_keeps_going_is_followed_for_ten_seconds_then_a_202(client, 
     harness, out = stop(client, settings, sim, mid)
     assert out == Outcome("unknown", "reply_timeout", 202, asked=True)
     assert state(client, mid) == ("unknown", "reply_timeout")
-    assert harness.clock.sleeps == [gestures.FOLLOW_EVERY] * gestures.FOLLOW_POLLS
-    assert gestures.FOLLOW_EVERY * gestures.FOLLOW_POLLS == 10.0
-    assert sim.polls == 1 + gestures.FOLLOW_POLLS and len(sim.interrupts) == 1
+    polls = round(gestures.FOLLOW_SECONDS / gestures.FOLLOW_EVERY)
+    assert harness.clock.sleeps == [gestures.FOLLOW_EVERY] * polls
+    assert gestures.FOLLOW_SECONDS == 10.0
+    assert sim.polls == 1 + polls and len(sim.interrupts) == 1
+
+
+def test_the_follow_is_ten_seconds_in_all_the_calls_included(client, settings):
+    sim, clock = Sim(), VirtualClock(START)
+    sim.receipts = [STARTED]
+
+    async def slow(_ws, _frame):  # each receipt of the follow takes three seconds
+        if sim.interrupts:
+            clock.advance(3)
+        return False
+
+    sim.hooks["prompt.receipt"] = slow
+    mid = seeded(client, sim, "unknown", "reply_timeout")
+    harness, out = stop(client, settings, sim, mid, clock=clock)
+    assert out == Outcome("unknown", "reply_timeout", 202, asked=True)
+    assert harness.clock.sleeps == [gestures.FOLLOW_EVERY] * 2  # not five: 2+3+2+3 = 10 s
+    assert sim.polls == 1 + 2
+
+
+def test_a_receipt_that_never_answers_ends_the_follow_at_its_deadline(
+        client, settings, monkeypatch):
+    monkeypatch.setattr(gestures, "FOLLOW_SECONDS", 0.2)
+    sim, stuck = Sim(), asyncio.Event()
+    sim.receipts = [STARTED]
+
+    async def silent(_ws, _frame):
+        if sim.interrupts:
+            await stuck.wait()
+        return False
+
+    sim.hooks["prompt.receipt"] = silent
+
+    async def scenario(h):
+        try:
+            box["out"] = await attempt(h.worker, mid, "stop")
+        finally:
+            stuck.set()
+
+    box = {}
+    mid = seeded(client, sim, "unknown", "reply_timeout")
+    harness = drive(client, settings, sim, scenario)
+    assert box["out"] == Outcome("unknown", "reply_timeout", 202, asked=True)
+    # the pause itself is bounded by what is left of the follow
+    assert harness.clock.sleeps == pytest.approx([0.2])
+
+
+def test_the_stop_asked_survives_a_follow_cut_short(client, settings):
+    sim = Sim()
+    sim.receipts = [STARTED]
+
+    async def cut(ws, _frame):  # the interruption was answered, then the follow loses the link
+        if sim.interrupts:
+            await ws.close()
+            return True
+        return False
+
+    sim.hooks["prompt.receipt"] = cut
+    mid = seeded(client, sim, "unknown", "reply_timeout")
+    _harness, out = stop(client, settings, sim, mid)
+    assert out == Outcome("unknown", "reply_timeout", 202, asked=True)
 
 
 def test_the_end_arrives_during_the_follow(client, settings):
@@ -261,12 +326,23 @@ def test_a_suspended_turn_is_interrupted_never_answered(client, settings):
     sim = Sim()  # the turn waits for an approval: only an interruption frees it
     sim.receipts = [STARTED]
     sim.after_interrupt = INTERRUPTED
+
+    async def ask_approval(ws, _frame):  # Hermes asks the client, with a known id
+        await ws.send(json.dumps({"jsonrpc": "2.0", "id": APPROVAL, "method": "approval.request",
+                                  "params": {"session_id": "any", "tool": "shell"}}))
+        return False
+
+    sim.hooks["prompt.receipt"] = ask_approval
     mid = seeded(client, sim, "unknown", "reply_timeout")
     harness, out = stop(client, settings, sim, mid)
-    assert out.state == "cancelled"
+    assert out.state == "cancelled" and len(sim.interrupts) == 1
     allowed = {"runtime.describe", "session.resume", "prompt.receipt", "session.interrupt",
                "session.transcript", "session.detach"}
-    assert set(harness.methods()) == allowed  # no `result` frame, no answer of an approval
+    assert set(harness.methods()) == allowed
+    # The raw frames: `methods()` ignores the `result` frames, which are the ones that matter.
+    frames = [f for f in harness.rig.gateway.frames if f.get("id") == APPROVAL]
+    assert frames and all("result" not in f for f in frames)  # never an answer of the approval
+    assert all(f.get("error", {}).get("code") == -32601 for f in frames)  # refused, nothing more
 
 
 # --- the bound and the stop of the worker: never a failure after the frame with effect ----------
@@ -330,7 +406,7 @@ def test_a_bound_used_up_during_the_follow_is_a_202_and_reads_no_more(
     sim.receipts = [STARTED]
     mid = seeded(client, sim, "unknown", "reply_timeout")
     _harness, out = stop(client, settings, sim, mid)
-    assert out == Outcome("unknown", "reply_timeout", 202)
+    assert out == Outcome("unknown", "reply_timeout", 202, asked=True)
     assert len(sim.interrupts) == 1 and sim.polls == 1  # the receipt of the sleep never left
 
 
@@ -389,7 +465,7 @@ def test_a_bound_used_up_while_reading_the_rows_after_the_frame_is_a_202(
     sim.after_interrupt = INTERRUPTED
     mid = seeded(client, sim, "unknown", "reply_timeout")
     _harness, out = stop(client, settings, sim, mid)
-    assert out == Outcome("unknown", "reply_timeout", 202)
+    assert out == Outcome("unknown", "reply_timeout", 202, asked=True)
     assert len(sim.interrupts) == 1
     assert state(client, mid) == ("unknown", "reply_timeout") and inbound(client) == 0
 
@@ -438,9 +514,11 @@ def test_stop_on_the_message_is_never_a_second_frame_for_a_second_click(client, 
         sim.hooks["session.interrupt"] = hold
         first = asyncio.create_task(h.worker.gesture(mid, "stop"))
         await until(lambda: h.methods().count("prompt.receipt") == 1, "first in flight")
-        second = await attempt(h.worker, mid, "stop")
-        assert refusal(second) == (409, "gesture_pending")
-        gate.set()
+        try:
+            second = await attempt(h.worker, mid, "stop")
+            assert refusal(second) == (409, "gesture_pending")
+        finally:
+            gate.set()  # also when the assertion fails: the first gesture ends, no hang
         assert (await first).status == 202
 
     drive(client, settings, sim, scenario)

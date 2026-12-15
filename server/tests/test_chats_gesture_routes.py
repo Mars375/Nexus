@@ -286,11 +286,13 @@ def test_an_abandon_during_a_gesture_is_a_409_gesture_pending(tmp_path, monkeypa
         mid = seed_wait(client, sim, state="unknown", code="turn_lost" if route != "stop"
                         else "reply_timeout", at=START)[1]
         working = in_background(lambda: post(client, route, mid))
-        assert entered.wait(10)
-        res = abandon(client, mid)
-        assert res.status_code == 409 and detail(res)["code"] == "gesture_pending"
-        assert state(client, mid)[0] == "unknown"  # nothing written by the abandon
-        release()
+        try:
+            assert entered.wait(10)
+            res = abandon(client, mid)
+            assert res.status_code == 409 and detail(res)["code"] == "gesture_pending"
+            assert state(client, mid)[0] == "unknown"  # nothing written by the abandon
+        finally:
+            release()  # also when the hook was never reached: a failure, not a hang
         assert working.join().status_code in (200, 202)  # the gesture ends, its frame is sent
         assert len(sim.interrupts) + len(sim.resolves) == 1
         assert abandon(client, mid).status_code in (200, 409)
@@ -313,11 +315,13 @@ def test_a_gesture_during_an_abandon_is_a_409_and_sends_no_frame(tmp_path, monke
         mid = seed_wait(client, sim, state="unknown", code="turn_lost" if route != "stop"
                         else "reply_timeout", at=START)[1]
         abandoning = in_background(lambda: abandon(client, mid))
-        assert inside.wait(10)
-        res = post(client, route, mid)
-        assert res.status_code == 409 and detail(res)["code"] == "gesture_pending"
-        assert rig.attaches == [] and rig.methods() == []
-        assert sim.interrupts == [] and sim.resolves == []
-        go.set()
+        try:
+            assert inside.wait(10)
+            res = post(client, route, mid)
+            assert res.status_code == 409 and detail(res)["code"] == "gesture_pending"
+            assert rig.attaches == [] and rig.methods() == []
+            assert sim.interrupts == [] and sim.resolves == []
+        finally:
+            go.set()
         assert abandoning.join().status_code == 200 and state(client, mid)[0] == "abandoned"
         assert post(client, route, mid).status_code == 409  # a plain wrong state now
