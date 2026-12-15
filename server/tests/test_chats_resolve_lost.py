@@ -324,8 +324,8 @@ def test_a_gesture_in_flight_on_the_message_is_a_409_gesture_pending(client, set
 
         sim.hooks["prompt.resolve_unknown"] = hold
         first = asyncio.create_task(h.worker.gesture(mid, "resolve_lost"))
-        await asyncio.wait_for(entered.wait(), 5)
         try:
+            await asyncio.wait_for(entered.wait(), 5)
             assert refusal(await attempt(h.worker, mid, "resolve_lost")) == (
                 409, "gesture_pending")
         finally:

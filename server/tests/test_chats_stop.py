@@ -513,8 +513,8 @@ def test_stop_on_the_message_is_never_a_second_frame_for_a_second_click(client, 
 
         sim.hooks["session.interrupt"] = hold
         first = asyncio.create_task(h.worker.gesture(mid, "stop"))
-        await until(lambda: h.methods().count("prompt.receipt") == 1, "first in flight")
         try:
+            await until(lambda: h.methods().count("prompt.receipt") == 1, "first in flight")
             second = await attempt(h.worker, mid, "stop")
             assert refusal(second) == (409, "gesture_pending")
         finally:
