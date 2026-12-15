@@ -226,6 +226,27 @@ def anonymous(settings):
         yield client
 
 
+def release_fastapi_caches() -> None:
+    """Empty FastAPI's callable-classification caches (`lru_cache`, 4096 entries each).
+
+    They are keyed on the endpoints, and the endpoints of `create_app` are closures over their
+    application: without this, every application a test builds stays reachable, the heap grows
+    to millions of objects and a full collection lasts 10 s or more late in the suite, which
+    starves the timed tests (test_app_released.py). The names are private: every cache of the
+    module is released, whatever it is called."""
+    from fastapi.dependencies import models
+
+    for value in vars(models).values():
+        if callable(getattr(value, "cache_clear", None)):
+            value.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def release_applications():
+    yield
+    release_fastapi_caches()
+
+
 @pytest.fixture(autouse=True)
 def quiet_run_supervisor(monkeypatch):
     """The run supervisor never ticks on its own in tests: they call `supervisor.tick`."""

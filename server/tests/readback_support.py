@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 from datetime import timedelta
 
+from chat_worker_support import Harness, until
 from chats_support import chat_settings, forbid_processes
 from conftest import ActorClient, tailscale_json
 from sender_support import VirtualClock
@@ -37,6 +38,29 @@ async def attempt(worker, message_id: int, kind: str = "readback"):
         return await worker.gesture(message_id, kind)
     except GestureError as error:
         return error
+
+
+def drive(client, settings, sim, scenario, **options):
+    """A worker on the scripted Hermes: the scenario runs, then the connections must close (or
+    be a wait's). Returns the harness."""
+    async def main():
+        async with Harness(client, settings, sim, **options) as harness:
+            await scenario(harness)
+            assert sim.misaimed == []  # no frame with effect aimed at another session
+            await until(lambda: harness.open_connections() == 0 or harness.worker.waiting,
+                        "the connections of the gesture are closed")
+            return harness
+    return asyncio.run(main())
+
+
+def gesture(client, settings, sim, mid, kind, **options):
+    """Run one gesture; returns the harness and the outcome (or its `GestureError`)."""
+    box = {}
+
+    async def scenario(h):
+        box["out"] = await attempt(h.worker, mid, kind)
+
+    return drive(client, settings, sim, scenario, **options), box["out"]
 
 
 @contextmanager
@@ -86,16 +110,23 @@ def in_background(call):
 def barrier_hook():
     """A hook of the scripted Hermes that stops a frame until `release()` is called from the test
     thread; `entered` is set when the frame has arrived."""
-    entered, state = threading.Event(), {}
+    entered, released, state = threading.Event(), threading.Event(), {}
 
     async def hook(_ws, _frame):
         state["loop"] = asyncio.get_running_loop()
         state["gate"] = asyncio.Event()
         entered.set()
+        if released.is_set():  # released before the frame arrived: nothing to wait for
+            state["gate"].set()
         await state["gate"].wait()
         return False
 
     def release() -> None:
-        state["loop"].call_soon_threadsafe(state["gate"].set)
+        """Safe before, during or after the frame: `released` is set first, the hook reads it
+        after publishing its gate, so one of the two sides always opens the gate."""
+        released.set()
+        loop, gate = state.get("loop"), state.get("gate")
+        if loop is not None and gate is not None:
+            loop.call_soon_threadsafe(gate.set)
 
     return hook, entered, release

@@ -2,10 +2,10 @@
 
 Same dependencies as the other routers (humans only, `no-store`). `retry` only writes in the
 database, Hermes is never called, and nothing here sends a `prompt.submit` (the worker takes the
-message `queued` at its next tick). `readback` (PR 4b) is `async`: it reads in a thread, hands
-the gesture to the chat worker (`ChatWorker.gesture`, H8) and answers what the gesture validated,
-built from the committed state: never a failure once something is committed. The other gestures
-that talk to Hermes come with the next PR of PR 4.
+message `queued` at its next tick). `readback` (PR 4b), `stop` and `resolve-lost` (PR 4c) are
+`async`: they read in a thread, hand the gesture to the chat worker (`ChatWorker.gesture`, H8)
+and answer what the gesture validated, built from the committed state: never a failure once
+something is committed.
 """
 
 from __future__ import annotations
@@ -101,21 +101,25 @@ def retry_message(chat_msg_ref: str, request: Request, session: SessionDep,
     return api.message_out(stored, now())
 
 
-def _snapshot(factory: sessionmaker[Session], message_id: int, settings
+# What each gesture that talks to Hermes says in the journal (H15): fixed words only.
+LOGGED = {"readback": "relu", "stop": "arrêt demandé", "resolve_lost": "tour perdu clos"}
+
+
+def _snapshot(factory: sessionmaker[Session], message_id: int, settings, kind: str
               ) -> tuple[ChatMessageOut, bool, bool, bool] | None:
-    """In a thread, on a fresh session: the message as served, whether it is an outgoing one
-    that is `unknown` with a code of the readback, and whether its thread is served by the
-    channel; None when it does not exist."""
-    with http.db_errors("readback"), factory() as session:
+    """In a thread, on a fresh session: the message as served, whether it is an outgoing one in a
+    state this gesture serves, whether it is already in a state the gesture answers as it is
+    (idempotent), and whether its thread is served by the channel; None when it does not
+    exist."""
+    with http.db_errors(kind), factory() as session:
         found = queries.locate(session, message_id)
         if found is None:
             return None
         message, thread = found
         out = api.message_out(message, now())
         outgoing = message.direction == "out"
-        readable = (outgoing and message.state == "unknown"
-                    and message.state_code in states.READBACK_CODES)
-        done = outgoing and message.state in gestures.IDEMPOTENT
+        readable = outgoing and kind in states.actions_for(message.state, message.state_code)
+        done = outgoing and message.state in gestures.DONE[kind]
         return out, readable, done, api_send.served(settings, thread)
 
 
@@ -135,20 +139,17 @@ def _committed(factory: sessionmaker[Session], message_id: int, outcome: gesture
                                      "measured_at": now()})
 
 
-@router.post("/chats/messages/{chat_msg_ref}/readback")
-async def readback_message(chat_msg_ref: str, request: Request, response: Response,
-                           actor: ActorDep) -> ChatMessageOut:
-    """Read an `unknown` message again (H7): settled, recoded or its wait resumed; 200, or 202
-    when the worker stopped right after the change (the wait resumes at the next start).
-    Refusals in order: 404, the idempotent 200 (`admitted`, `answered`, `failed_after_submit`,
-    `cancelled`), 409 `wrong_state`, 409 `channel_disabled`, then the gesture. A body is
-    ignored."""
+async def _gesture(kind: str, chat_msg_ref: str, request: Request, response: Response,
+                   actor: str) -> ChatMessageOut:
+    """The refusals in order: 404, the idempotent 200, 409 `wrong_state`, 409
+    `channel_disabled`, then the gesture, whose answer is what it validated (200, or 202 when a
+    frame with effect or a stop leaves the state not whole)."""
     message_id = http.parse_chat_message_ref(chat_msg_ref)
     if message_id is None:
         raise http.message_not_found()
     factory = request.app.state.sessionmaker
     settings = request.app.state.settings
-    seen = await asyncio.to_thread(_snapshot, factory, message_id, settings)
+    seen = await asyncio.to_thread(_snapshot, factory, message_id, settings, kind)
     if seen is None:
         raise http.message_not_found()
     before, readable, done, served = seen
@@ -160,12 +161,40 @@ async def readback_message(chat_msg_ref: str, request: Request, response: Respon
     if not served or worker is None:  # read at each request (N12)
         raise api_send.channel_disabled()
     try:
-        with http.db_errors("readback"):
-            outcome = await worker.gesture(message_id, "readback")
+        with http.db_errors(kind):
+            outcome = await worker.gesture(message_id, kind)
     except gesture_runner.GestureError as error:
         raise http.refused(error.status, error.code, error.message) from None
-    if outcome.wrote:
-        log.info("chat : message nx-chatmsg-%d relu par %s (%s)", message_id, actor,
-                 outcome.state)
+    if outcome.wrote or outcome.asked:
+        log.info("chat : message nx-chatmsg-%d %s par %s (%s)", message_id, LOGGED[kind],
+                 actor, outcome.state)
     response.status_code = outcome.status
     return await asyncio.to_thread(_committed, factory, message_id, outcome, before)
+
+
+@router.post("/chats/messages/{chat_msg_ref}/readback")
+async def readback_message(chat_msg_ref: str, request: Request, response: Response,
+                           actor: ActorDep) -> ChatMessageOut:
+    """Read an `unknown` message again (H7): settled, recoded or its wait resumed; 200, or 202
+    when the worker stopped right after the change (the wait resumes at the next start). A body
+    is ignored."""
+    return await _gesture("readback", chat_msg_ref, request, response, actor)
+
+
+@router.post("/chats/messages/{chat_msg_ref}/stop")
+async def stop_message(chat_msg_ref: str, request: Request, response: Response,
+                       actor: ActorDep) -> ChatMessageOut:
+    """Stop the turn of an `admitted` or `unknown` `reply_timeout` message (H12): the interruption
+    of its generation only. 202 with the state as re-read (an `admitted` message is settled by its
+    wait, never by this route); 200 when the end was written here; 409 `turn_not_started` when
+    the turn has not begun. A body is ignored."""
+    return await _gesture("stop", chat_msg_ref, request, response, actor)
+
+
+@router.post("/chats/messages/{chat_msg_ref}/resolve-lost")
+async def resolve_lost_message(chat_msg_ref: str, request: Request, response: Response,
+                               actor: ActorDep) -> ChatMessageOut:
+    """Close a lost turn (`unknown` `turn_lost`, H13): `lost`, or `answered` when its reply was
+    produced; 202 when the state stays `unknown` after the frame; 409 `turn_not_lost` when Hermes
+    still runs it. A body is ignored."""
+    return await _gesture("resolve_lost", chat_msg_ref, request, response, actor)

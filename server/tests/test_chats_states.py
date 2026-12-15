@@ -35,28 +35,31 @@ def test_other_states_have_no_gesture(state):
     assert states.actions_for(state, "reply_timeout") == ()
 
 
-def test_abandon_retry_and_readback_are_served_until_the_rest_of_pr_4():
-    # PR 4b: the routes `abandon` (PR 3), `retry` (4a) and `readback` exist; `stop` and
-    # `resolve_lost` come with the next PR and are never offered before.
-    assert states.AVAILABLE_ACTIONS == frozenset({"abandon", "retry", "readback"})
+def test_every_gesture_is_served_since_pr_4c():
+    # PR 4c: the routes `stop` and `resolve-lost` exist too, so the five are offered where the
+    # table of the spec (§7.2) says; the interface proposes nothing a route does not accept.
+    assert states.AVAILABLE_ACTIONS == frozenset(states.ACTIONS) == frozenset({
+        "retry", "readback", "stop", "resolve_lost", "abandon"})
     assert states.READBACK_CODES == frozenset({"reply_timeout", "foreign_rows"})
     for state in STATES:
         for code in UNKNOWN:
-            if state == "unknown":
-                expected = (["readback", "abandon"] if code in states.READBACK_CODES
-                            else ["abandon"])
-            else:
-                expected = ["retry"] if state == "failed" else []
+            expected = list(states.actions_for(state, code))
             assert states.served(state, code) == expected
+            if state == "unknown":
+                assert expected == list(UNKNOWN[code])
+            else:
+                assert expected == {"failed": ["retry"], "admitted": ["stop"]}.get(state, [])
 
 
 def test_retry_is_served_on_the_latest_outgoing_message_only():
     assert states.served("failed", "gateway_down", latest=True) == ["retry"]
     assert states.served("failed", "gateway_down", latest=False) == []
-    assert states.served("unknown", "reply_timeout", latest=False) == ["readback", "abandon"]
+    assert states.served("unknown", "reply_timeout", latest=False) == [
+        "readback", "stop", "abandon"]
 
 
 def test_served_keeps_the_order_and_filters(monkeypatch):
     monkeypatch.setattr(states, "AVAILABLE_ACTIONS", frozenset({"abandon", "readback", "stop"}))
     assert states.served("unknown", "reply_timeout") == ["readback", "stop", "abandon"]
+    assert states.served("unknown", "turn_lost") == ["abandon"]  # `resolve_lost` not in the set
     assert states.served("failed", None) == []  # `retry` is not in the patched set
