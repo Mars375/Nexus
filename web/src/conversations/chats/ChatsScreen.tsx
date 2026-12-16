@@ -7,6 +7,8 @@ import { ChannelLine } from './ChannelLine'
 import { ChatList } from './ChatList'
 import { useChatList } from './chatQueries'
 import type { ChatChannel } from './chatsApi'
+import { ChatThread } from './ChatThread'
+import { useChatDrafts } from './chatDrafts'
 import { NewChat } from './NewChat'
 
 type Props = {
@@ -26,6 +28,7 @@ type Props = {
 export function ChatsScreen({ route, hidden, channel, channelFailed, interval, toggle }: Props) {
   const list = useChatList(!hidden, interval)
   const open = route.chat ?? null
+  const drafts = useChatDrafts()
   return (
     <div className="orbital flex min-h-0 flex-1 bg-paper font-orbital">
       <section
@@ -58,7 +61,7 @@ export function ChatsScreen({ route, hidden, channel, channelFailed, interval, t
       >
         {open && <a href={conversationHash(null)} className="px-5 pt-3 text-xs text-accent underline lg:hidden">← Discussions</a>}
         {hidden ? null : open ? (
-          <p className="p-5 text-sm text-muted">Le fil de la discussion arrive avec la prochaine étape.</p>
+          <ChatThread key={open} chat={open} enabled={!hidden} channel={channel} drafts={drafts} />
         ) : (
           <p className="p-5 text-sm text-muted">Choisis une discussion ou commence-en une avec Helios.</p>
         )}

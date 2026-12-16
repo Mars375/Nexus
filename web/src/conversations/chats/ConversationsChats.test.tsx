@@ -4,7 +4,7 @@ import { clearToken, markLocked, markUnlocked, setToken } from '@/auth'
 import { ConversationsView } from '../ConversationsView'
 import { parseConversationsHash } from '../route'
 import { conversation, deferred, json, mount, refusal, serve, sourcesPage } from '../testSupport'
-import { chat, chatChannel } from './chatTestSupport'
+import { chat, chatChannel, chatMessage, chatMessagePage } from './chatTestSupport'
 import type { ChatChannel, ChatThread } from './chatsApi'
 
 const TOKEN = ['nxt', 'A'.repeat(43)].join('_')
@@ -24,6 +24,7 @@ function api({ chats = () => ({ chats: CHATS, next_cursor: null }), channel = ch
     if (path === '/api/conversation-sources') return json(200, sourcesPage(undefined, 10))
     if (path === '/api/conversations') return json(200, { conversations: [conversation(1)], next_cursor: null })
     if (path === '/api/chat-channels') return channelAnswer ? channelAnswer() : json(200, { channels: [channel] })
+    if (path.endsWith('/messages') && path.startsWith('/api/chats/nx-chat-')) return json(200, chatMessagePage([chatMessage(1), chatMessage(2)]))
     if (path === '/api/chats' && call.method === 'POST') return create ? create() : json(201, chat(9, { title: null, message_count: 0 }))
     if (path === '/api/chats') return list ? list() : json(200, chats(params))
     return json(404, {})
@@ -73,13 +74,13 @@ test('a session route shows the sessions even when « Discussions » was picked'
   expect(await screen.findByRole('list', { name: 'Conversations' })).toBeInTheDocument()
 })
 
-test('a chat route opens « Discussions » with the chat current; the pane says the thread is coming', async () => {
+test('a chat route opens « Discussions » with the chat current; the thread is read in the right pane', async () => {
   api()
   mount(view('#/conversations/nx-chat-1'))
   await waitFor(() => expect(chatRows()).toHaveLength(2))
   expect(toggle('Discussions')).toHaveAttribute('aria-pressed', 'true')
   expect(within(chatRows()[0]).getByRole('link')).toHaveAttribute('aria-current', 'page')
-  expect(screen.getByRole('region', { name: 'Fil de la discussion' })).toHaveTextContent('Le fil de la discussion arrive avec la prochaine étape.')
+  expect(await screen.findByRole('heading', { level: 2, name: 'Discussion 1' })).toBeInTheDocument()
 })
 
 test('« Sessions lues » from an open chat goes back to #/conversations', async () => {
@@ -194,6 +195,7 @@ test('the channel not read yet keeps the button disabled; in order or pending, i
   serve((path) => {
     if (path === '/api/chat-channels') return held.promise
     if (path === '/api/conversation-sources') return json(200, sourcesPage())
+    if (path.endsWith('/messages')) return json(200, chatMessagePage([]))
     return json(200, { chats: CHATS, next_cursor: null })
   })
   mount(view('#/conversations/nx-chat-1'))

@@ -31,6 +31,42 @@ export type ChatChannel = {
   measured_at: string
 }
 
+export type ChatMessage = {
+  /** `nx-chatmsg-N`. */
+  id: string
+  thread: string
+  direction: 'out' | 'in' | string
+  author: string
+  at: string
+  body: string
+  redacted: boolean
+  truncated: boolean
+  state: string
+  state_code: string | null
+  in_reply_to: string | null
+  /** `m1.<UTC instant>.<id>`: valid as `before` and as `after`. */
+  cursor: string
+  source: string
+  measured_at: string
+}
+
+export type ChatMessagePage = { thread: ChatThread; messages: ChatMessage[]; more_before: boolean; more_after: boolean }
+
+/** `GET /api/chats/messages/{ref}`: where a message sits and, for an outgoing one, its state. */
+export type ChatPlace = {
+  message: string
+  thread: string
+  thread_cursor: string
+  direction: string
+  state: string | null
+  state_code: string | null
+  actions: string[] | null
+  source: string
+  measured_at: string
+}
+
+export type SendBody = { text: string; client_key: string; confirm_redacted_sha256?: string }
+
 export const GATEWAY = 'hermes-gateway'
 
 const query = (params: Record<string, string | null | undefined>): string => {
@@ -44,5 +80,12 @@ export const chatsApi = {
   /** Not idempotent: two requests make two empty discussions. */
   create: (title?: string) =>
     request<ChatThread>('/api/chats', { method: 'POST', body: JSON.stringify(title ? { agent: 'helios', title } : { agent: 'helios' }) }),
+  messages: (ref: string, cursor: { after?: string; before?: string }, signal?: AbortSignal) =>
+    request<ChatMessagePage>(`/api/chats/${encodeURIComponent(ref)}/messages${query(cursor)}`, { signal }),
+  place: (msg: string, signal?: AbortSignal) =>
+    request<ChatPlace>(`/api/chats/messages/${encodeURIComponent(msg)}`, { signal }),
+  /** 202 a new message, 200 the one an identical earlier send already made (same key and masked text). */
+  send: (ref: string, body: SendBody) =>
+    request<ChatMessage>(`/api/chats/${encodeURIComponent(ref)}/messages`, { method: 'POST', body: JSON.stringify(body) }),
   channels: (signal?: AbortSignal) => request<{ channels: ChatChannel[] }>('/api/chat-channels', { signal }),
 }

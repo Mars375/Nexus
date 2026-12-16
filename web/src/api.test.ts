@@ -264,3 +264,23 @@ describe('liveApi.ticket', () => {
     await expect(pending).rejects.toThrow()
   })
 })
+
+describe('ApiError détail et délai (chat natif)', () => {
+  const answer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })))
+
+  test("un refus garde l'objet `detail` reçu et le délai Retry-After", async () => {
+    answer(409, { detail: { code: 'redaction_confirm_required', message: 'm', redacted_text: 'a [REDACTED]', redacted_sha256: 'f'.repeat(64) } }, { 'Retry-After': '90' })
+    const error = (await request('/api/x').catch((e) => e)) as ApiError
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.detail).toMatchObject({ redacted_text: 'a [REDACTED]', redacted_sha256: 'f'.repeat(64) })
+    expect(error.retryAfter).toBe(90)
+  })
+
+  test("sans corps lisible ni en-tête: pas de détail, pas de délai; un délai invalide est ignoré", async () => {
+    answer(500, {}, { 'Retry-After': 'bientôt' })
+    const error = (await request('/api/x').catch((e) => e)) as ApiError
+    expect(error.detail).toBeNull()
+    expect(error.retryAfter).toBeNull()
+  })
+})
