@@ -168,11 +168,17 @@ const placeOf = (id: string, state: string) =>
 
 test('the state is read before after=: an answered message never arrives without its reply', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  // The reply lands on the server between the two reads of one pass.
+  // The reply lands on the server between the two reads of one pass (not of the first load,
+  // whose place read only asks for the gestures).
   let landed = false
+  let places = 0
   chatThreadApi({
     messages: (params) => json(200, chatMessagePage(params.get('after') ? (landed ? [chatMessage(2)] : []) : [chatMessage(1, { state: 'admitted' })])),
-    place: (ref) => { landed = true; return placeOf(ref, 'answered') },
+    place: (ref) => {
+      if (++places === 1) return placeOf(ref, 'admitted')
+      landed = true
+      return placeOf(ref, 'answered')
+    },
   })
   mount(thread())
   await screen.findByText('Helios répond…')

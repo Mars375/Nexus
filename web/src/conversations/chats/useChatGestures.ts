@@ -24,9 +24,10 @@ export function useChatGestures({ onChanged }: { onChanged: () => Promise<unknow
     return () => { mounted.current = false }
   }, [])
 
-  async function run(message: ChatMessage, action: string) {
+  /** False when another gesture of this message is in flight: nothing was done. */
+  async function run(message: ChatMessage, action: string): Promise<boolean> {
     const { id, state, state_code: code } = message
-    if (busy.current.has(id)) return
+    if (busy.current.has(id)) return false
     busy.current.add(id)
     setPending((all) => ({ ...all, [id]: true }))
     setNotes((all) => ({ ...all, [id]: undefined }))
@@ -43,6 +44,7 @@ export function useChatGestures({ onChanged }: { onChanged: () => Promise<unknow
     await onChanged()
     busy.current.delete(id)
     if (mounted.current) setPending((all) => ({ ...all, [id]: false }))
+    return true
   }
 
   return { pending, notes, run }

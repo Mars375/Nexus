@@ -37,7 +37,7 @@ export function gestureRefusal(error: unknown): string {
 
 /** The refusals that say something about the channel: its state is read again at once. */
 export const concernsChannel = (error: unknown): boolean =>
-  error instanceof ApiError && (error.code === 'channel_disabled' || error.code.startsWith('gateway_'))
+  error instanceof ApiError && (error.code === 'channel_disabled' || error.code === 'hermes_bin_missing' || error.code.startsWith('gateway_'))
 
 const DELETION: Record<string, string> = {
   ...COMMON,

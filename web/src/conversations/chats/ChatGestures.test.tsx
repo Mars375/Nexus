@@ -123,11 +123,11 @@ test('an answer that leaves the state as it was says so, until the state changes
   const server = one(UNKNOWN, { gesture: () => answer({ state: 'unknown', state_code: 'reply_timeout' }) })
   mount(thread())
   fireEvent.click(await screen.findByRole('button', { name: 'Relire' }))
-  expect(await screen.findByText('Demande prise en compte : l’état n’a pas encore changé.')).toBeInTheDocument()
+  expect(await screen.findByText('Demande prise en compte : l’état n’a pas changé.')).toBeInTheDocument()
   server.move({ state: 'cancelled', actions: [] })
   await act(() => vi.advanceTimersByTimeAsync(30_100))
   await screen.findByText('Arrêté')
-  expect(screen.queryByText(/n’a pas encore changé/)).toBeNull()
+  expect(screen.queryByText(/n’a pas changé/)).toBeNull()
 })
 
 test.each([
@@ -143,6 +143,7 @@ test.each([
   [409, 'turn_unsettled', 'Un autre tour a une issue inconnue : règle-le d’abord.', false],
   [429, 'chat_rate_limited', 'Trente envois par heure au plus ; réessayez plus tard.', false],
   [503, 'gateway_down', 'La passerelle de Helios ne répond pas. Le geste n’a pas été fait.', true],
+  [503, 'hermes_bin_missing', 'Le binaire Hermes est introuvable : règle NEXUS_HERMES_BIN puis redémarre le serveur. Le geste n’a pas été fait.', true],
   [503, 'gateway_refused', 'La passerelle de Helios a refusé. Le geste n’a pas été fait.', true],
   [503, 'chat_stopping', 'Nexus s’arrête : le geste n’a pas été fait.', false],
   [503, 'index_busy', 'La base est occupée : réessaie dans un instant.', false],
@@ -204,6 +205,9 @@ test('the Abandonner dialog cannot be dismissed while its request is in flight',
     confirm.click()
     confirm.click()
   })
+  // Whatever the refused second click settles must not close the dialog.
+  await act(async () => {})
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(posts(server.calls)).toHaveLength(1)
   expect(confirm).toBeDisabled()
   expect(within(dialog).getByRole('button', { name: 'Annuler' })).toBeDisabled()

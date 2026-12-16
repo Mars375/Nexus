@@ -11,7 +11,7 @@ type Props = {
   pending: boolean
   note: GestureNote | undefined
   /** Resolves once the answer is in and the thread has been read again. */
-  onRun: (action: string) => Promise<void>
+  onRun: (action: string) => Promise<boolean>
 }
 
 /** The gestures under one of Loïc's messages; Abandonner, irreversible, warns first (spec §4.5). */
@@ -40,7 +40,7 @@ export function ChatGestures({ message, actions, pending, note, onRun }: Props) 
         </div>
       )}
       {failure && <p role="alert" className="text-xs text-danger">{failure}</p>}
-      {unchanged && <p role="status" className="text-xs text-muted">Demande prise en compte : l’état n’a pas encore changé.</p>}
+      {unchanged && <p role="status" className="text-xs text-muted">Demande prise en compte : l’état n’a pas changé.</p>}
       <Dialog open={abandoning && canAbandon} onOpenChange={(open) => { if (!open && !pending) setAbandoning(false) }} title="Abandonner ce message ?">
         <div className="grid gap-3">
           <p className="text-sm">
@@ -49,7 +49,7 @@ export function ChatGestures({ message, actions, pending, note, onRun }: Props) 
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" disabled={pending} onClick={() => setAbandoning(false)}>Annuler</Button>
-            <Button variant="primary" disabled={pending} onClick={() => void onRun('abandon').finally(() => setAbandoning(false))}>Abandonner le message</Button>
+            <Button variant="primary" disabled={pending} onClick={() => void onRun('abandon').then((ran) => { if (ran) setAbandoning(false) })}>Abandonner le message</Button>
           </div>
         </div>
       </Dialog>
