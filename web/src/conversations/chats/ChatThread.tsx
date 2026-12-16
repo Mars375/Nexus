@@ -1,5 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/ui'
+import { CreateTaskFromMessage } from '../CreateTaskFromMessage'
+import { useMessageDrafts, type MessageDrafts } from '../messageDrafts'
 import { conversationHash } from '../route'
 import { authorLabel, plural } from '../vocabulary'
 import { ChatComposer } from './ChatComposer'
@@ -17,18 +19,19 @@ import { useChatThread } from './useChatThread'
 /** Within this distance of the end, the reader is « at the bottom » and stays there. */
 const BOTTOM_PX = 48
 
-type Props = { chat: string; enabled: boolean; channel: ChatChannel | undefined; drafts?: ChatDrafts }
+type Props = { chat: string; enabled: boolean; channel: ChatChannel | undefined; drafts?: ChatDrafts; tasks?: MessageDrafts }
 
 const CHANNEL_OFF = 'Le canal du chat est éteint : tu peux relire cette discussion, pas écrire.'
 
 /** The open native discussion. Disabled (lock): nothing is drawn, nothing is read, the typed text lives above. */
-export function ChatThread({ chat, enabled, channel, drafts }: Props) {
+export function ChatThread({ chat, enabled, channel, drafts, tasks }: Props) {
   const own = useChatDrafts()
+  const ownTasks = useMessageDrafts(enabled)
   if (!enabled) return null
-  return <Open chat={chat} channel={channel} drafts={drafts ?? own} />
+  return <Open chat={chat} channel={channel} drafts={drafts ?? own} tasks={tasks ?? ownTasks} />
 }
 
-function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | undefined; drafts: ChatDrafts }) {
+function Open({ chat, channel, drafts, tasks }: { chat: string; channel: ChatChannel | undefined; drafts: ChatDrafts; tasks: MessageDrafts }) {
   const thread = useChatThread(chat, true)
   const scroller = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
@@ -52,6 +55,10 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   }
   const latest = latestOutgoing(messages)
   const lock = channelOff ? CHANNEL_OFF : (composerLock(latest?.state ?? null)?.text ?? null)
+
+  // The drafts outlive this thread; the dialog does not: it never follows to another discussion.
+  const openTask = tasks.open
+  useEffect(() => () => openTask(null), [openTask])
 
   // Scroll follows real changes only: the end when opened or when the reader was there. An older
   // page landing above keeps the reader on the same message: what was added above it is added to
@@ -134,6 +141,7 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
             <li key={m.id} data-id={m.id} className="min-w-0">
               <ChatMessageItem
                 message={m}
+                onCreateTask={tasks.open}
                 gestures={
                   <ChatGestures
                     message={m}
@@ -149,6 +157,15 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
         </ol>
       </div>
       <ChatComposer draft={draft} onText={(text) => setDraft({ ...draft, text })} lock={lock} send={send} />
+      <CreateTaskFromMessage
+        message={tasks.target}
+        draft={tasks.target ? tasks.drafts[tasks.target.id] : undefined}
+        onDraft={tasks.setDraft}
+        onClose={() => tasks.open(null)}
+        pending={tasks.target ? tasks.pending.has(tasks.target.id) : false}
+        error={tasks.target ? (tasks.errors[tasks.target.id] ?? null) : null}
+        onSend={tasks.send}
+      />
     </div>
   )
 }

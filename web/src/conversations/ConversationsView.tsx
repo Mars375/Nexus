@@ -12,6 +12,7 @@ import { ConversationList } from './ConversationList'
 import { SearchForm } from './ConversationSearch'
 import { ConversationThread } from './ConversationThread'
 import { explain } from './conversationsApi'
+import { useMessageDrafts } from './messageDrafts'
 import { MessageLocator } from './MessageLocator'
 import { conversationsKey, pollMs, searchKey, useConversationList, useSearch, useSources, type ListFilters } from './queries'
 import { conversationHash, type ConversationsRoute } from './route'
@@ -34,6 +35,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const interval = pollMs(sources.data)
   const channel = useChatChannel(!locked)
   const drafts = useChatDrafts()
+  const chatTasks = useMessageDrafts(!hidden)
   // « Discussions » (native chat) or « Sessions lues » (the lot 1 index); a chat route forces the first.
   const [picked, setPicked] = useState<Mode>(route.chat || route.chatMessage ? 'chats' : 'sessions')
   // Each route kind that appears sets the pick, so leaving it for #/conversations keeps its mode.
@@ -118,7 +120,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const results = submitted ? <SearchGroups chats={chatSearch} sessions={search} source={filters.source} /> : null
 
   if (mode === 'chats') {
-    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} drafts={drafts} toggle={toggle} search={searchForm} results={results} />
+    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} drafts={drafts} tasks={chatTasks} toggle={toggle} search={searchForm} results={results} />
   }
 
   return (

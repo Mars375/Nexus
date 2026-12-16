@@ -1,19 +1,21 @@
 // Drafts of the tasks born from messages (PR 7 T14): one per message, dropped with the thread.
 import { useRef, useState } from 'react'
 import { ApiError, type Priority } from '@/api'
-import type { Message, MessageTaskDraft } from './conversationsApi'
+import type { MessageTaskDraft, TaskSource } from './conversationsApi'
 import { useCreateTaskFromMessage } from './queries'
+import { isChatMessageRef } from './route'
 
 export type MessageTaskForm = { title: string; objective: string; next_action: string; priority: Priority }
 export const EMPTY_FORM: MessageTaskForm = { title: '', objective: '', next_action: '', priority: 'normal' }
 
 const GONE = "Ce message n'est plus dans l'index (purgé, ou source désactivée) : la tâche n'a pas été créée."
+const CHAT_GONE = 'Ce message n’existe plus (discussion supprimée) : la tâche n’a pas été créée.'
 export const LOST = 'La tâche a peut-être été créée : vérifie le tableau avant de renvoyer.'
 
-/** Why a send failed. No answer, or a server error (it may have failed after its commit): maybe created. */
-export function failure(error: unknown): string {
+/** Why the send of `msg` failed. No answer, or a server error (it may have failed after its commit): maybe created. */
+export function failure(error: unknown, msg: string): string {
   if (!(error instanceof ApiError)) return LOST
-  if (error.status === 404) return GONE
+  if (error.status === 404) return isChatMessageRef(msg) ? CHAT_GONE : GONE
   if (error.status >= 500) return `${error.message.replace(/\.?$/, '.')} ${LOST}`
   return error.message
 }
@@ -26,8 +28,10 @@ export function failure(error: unknown): string {
  * `live` is false while the app is locked or once the thread is gone: then the dialog, the body
  * it shows, the drafts and the errors are dropped; the sends on their way stay locked (T14).
  */
+export type MessageDrafts = ReturnType<typeof useMessageDrafts>
+
 export function useMessageDrafts(live: boolean) {
-  const [target, setTarget] = useState<Message | null>(null)
+  const [target, setTarget] = useState<TaskSource | null>(null)
   const [drafts, setDrafts] = useState<Record<string, MessageTaskForm>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const sending = useRef(new Set<string>())
@@ -61,7 +65,7 @@ export function useMessageDrafts(live: boolean) {
       setDraft(msg, null)
       setTarget((open) => (open?.id === msg ? null : open))
     },
-    onFailed: (msg, error) => setError(msg, failure(error)),
+    onFailed: (msg, error) => setError(msg, failure(error, msg)),
     onSettled: (msg) => {
       sending.current.delete(msg)
       setPending(new Set(sending.current))

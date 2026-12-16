@@ -9,7 +9,12 @@ import type { ChatChannel, ChatMessage } from './chatsApi'
 const TOKEN = ['nxt', 'A'.repeat(43)].join('_')
 const thread = (channel?: ChatChannel, enabled = true) => <ChatThread chat="nx-chat-1" enabled={enabled} channel={channel} />
 const items = () => within(screen.getByRole('list', { name: 'Messages' })).getAllByRole('listitem')
-const buttons = (item: HTMLElement) => within(item).queryAllByRole('button').map((b) => b.textContent)
+/** The gesture area only: the message also carries « Créer une tâche », which is not a gesture. */
+const gestureArea = (item: HTMLElement) => within(item).queryByRole('group', { name: 'Gestes sur ce message' })
+const buttons = (item: HTMLElement) => {
+  const area = gestureArea(item)
+  return area ? within(area).queryAllByRole('button').map((b) => b.textContent) : []
+}
 const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
 const pageReads = (calls: Call[]) => calls.filter((c) => c.path === '/api/chats/nx-chat-1/messages' && c.method === 'GET')
 
@@ -100,7 +105,7 @@ test.each([
     button.click()
   })
   expect(posts(server.calls)).toEqual([expect.objectContaining({ path: `/api/chats/messages/nx-chatmsg-1/${route}`, body: undefined })])
-  for (const b of within(items()[0]).getAllByRole('button')) expect(b).toBeDisabled()
+  for (const b of within(gestureArea(items()[0])!).getAllByRole('button')) expect(b).toBeDisabled()
   const before = pageReads(server.calls).length
   server.move({ state: 'answered', actions: [] })
   await act(async () => { held.resolve(answer({ state: 'answered' })) })

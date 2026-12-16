@@ -27,7 +27,7 @@ export function ChatGestures({ message, actions, pending, note, onRun }: Props) 
   return (
     <div className="mt-1 grid gap-1">
       {offered.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Gestes sur ce message" className="flex flex-wrap gap-2">
           {offered.map(({ action, label }) => (
             <Button
               key={action}

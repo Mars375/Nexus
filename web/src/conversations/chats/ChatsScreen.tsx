@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
 import { explain } from '../conversationsApi'
+import type { MessageDrafts } from '../messageDrafts'
 import type { ConversationsRoute } from '../route'
 import { conversationHash } from '../route'
 import { ChannelLine } from './ChannelLine'
@@ -23,6 +24,8 @@ type Props = {
   interval: number
   /** Held by the view: what was typed survives a mode switch and a lock. */
   drafts: ChatDrafts
+  /** Task drafts of the messages, held by the view too: a send on its way stays locked. */
+  tasks: MessageDrafts
   /** The mode switch, drawn by the view under its heading. */
   toggle: ReactNode
   /** The view's search box, shared by both modes. */
@@ -32,7 +35,7 @@ type Props = {
 }
 
 /** The « Discussions » mode of the Conversations view: the chats on the left, the open one on the right. */
-export function ChatsScreen({ route, hidden, channel, channelFailed, interval, drafts, toggle, search, results }: Props) {
+export function ChatsScreen({ route, hidden, channel, channelFailed, interval, drafts, tasks, toggle, search, results }: Props) {
   const list = useChatList(!hidden, interval)
   const open = route.chat ?? null
   // « Née de »: a message to resolve into its discussion takes the right pane too.
@@ -73,7 +76,7 @@ export function ChatsScreen({ route, hidden, channel, channelFailed, interval, d
         {hidden ? null : locating ? (
           <ChatMessageLocator key={locating} msg={locating} enabled={!hidden} />
         ) : open ? (
-          <ChatThread key={open} chat={open} enabled={!hidden} channel={channel} drafts={drafts} />
+          <ChatThread key={open} chat={open} enabled={!hidden} channel={channel} drafts={drafts} tasks={tasks} />
         ) : (
           <p className="p-5 text-sm text-muted">Choisis une discussion ou commence-en une avec Helios.</p>
         )}
