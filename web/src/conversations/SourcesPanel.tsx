@@ -1,6 +1,8 @@
 import clsx from 'clsx'
 import { age, formatDateTime } from '@/format'
 import { useNow } from '@/useNow'
+import { ChannelLine } from './chats/ChannelLine'
+import type { ChatChannel } from './chats/chatsApi'
 import type { SourceInfo, SourcesPage } from './conversationsApi'
 import { DISABLED_HELP, isLate, plural, sourceLabel, stateLabel, TONE_CLASS } from './vocabulary'
 
@@ -17,12 +19,13 @@ function detail(source: SourceInfo): string | null {
 
 const bytes = (n: number) => (n < 1024 ? `${n} o` : n < 1 << 20 ? `${Math.round(n / 1024)} Kio` : `${(n / (1 << 20)).toFixed(1)} Mio`)
 
-export function SourcesPanel({ page, stale }: { page: SourcesPage; stale: boolean }) {
+export function SourcesPanel({ page, stale, channel }: { page: SourcesPage; stale: boolean; channel?: ChatChannel }) {
   const now = useNow(10_000)
   const poll = page.poll_seconds
   const enabled = page.sources.filter((s) => s.enabled)
   return (
     <section aria-label="Sources des conversations" className="grid gap-1 text-2xs">
+      {channel && <ChannelLine channel={channel} />}
       {stale && <p className="text-attention">État des sources non à jour : la dernière lecture a échoué.</p>}
       {enabled.length === 0 && (
         <p className="text-muted">Aucune source de conversations n'est activée. {DISABLED_HELP}</p>

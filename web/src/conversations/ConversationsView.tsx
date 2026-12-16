@@ -3,6 +3,9 @@ import clsx from 'clsx'
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/auth'
 import { Button, toolbarControlClass } from '@/ui'
+import { ChatsScreen } from './chats/ChatsScreen'
+import { ModeToggle, type Mode } from './chats/ModeToggle'
+import { useChatChannel } from './chats/chatQueries'
 import { ConversationList } from './ConversationList'
 import { SearchForm, SearchResults } from './ConversationSearch'
 import { ConversationThread } from './ConversationThread'
@@ -27,7 +30,22 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const [known, setKnown] = useState<string[]>([])
   const sources = useSources(!locked)
   const interval = pollMs(sources.data)
-  const list = useConversationList(filters, !locked, interval)
+  const channel = useChatChannel(!locked)
+  // « Discussions » (native chat) or « Sessions lues » (the lot 1 index); a chat route forces the first.
+  const [picked, setPicked] = useState<Mode>('sessions')
+  const [seenChat, setSeenChat] = useState(route.chat)
+  if (route.chat !== seenChat) {
+    setSeenChat(route.chat)
+    if (route.chat) setPicked('chats')
+  }
+  // A session route (a found message, « Née de ») shows the sessions whatever was picked.
+  const mode: Mode = route.chat ? 'chats' : route.conversation || route.message ? 'sessions' : picked
+  const choose = (next: Mode) => {
+    setPicked(next)
+    if (next === 'sessions' && route.chat) window.location.hash = conversationHash(null)
+  }
+  const toggle = <ModeToggle mode={mode} onChange={choose} />
+  const list = useConversationList(filters, !locked && mode === 'sessions', interval)
   const search = useSearch(submitted === null ? null : { q: submitted, source: filters.source }, !locked)
 
   // Locked or token forgotten: every conversation query goes, results included, and the filters with
@@ -69,6 +87,10 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
           ? 'Aucune conversation pour ces filtres.'
           : `Aucune conversation dans les ${page?.window_days ?? 31} derniers jours.`
 
+  if (mode === 'chats') {
+    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} interval={interval} toggle={toggle} />
+  }
+
   return (
     <div className="orbital flex min-h-0 flex-1 bg-paper font-orbital">
       <section
@@ -77,6 +99,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
       >
         <header className="grid gap-2 px-3 pt-5 pb-3">
           <h1 className="font-orbital-display text-2xl font-semibold uppercase tracking-[0.12em]">Conversations</h1>
+          {toggle}
           <SearchForm
             text={text}
             onText={setText}
@@ -94,7 +117,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
             windowDays={page?.window_days ?? null}
             workspaceFiltered={filters.workspace !== ''}
           />
-          {!hidden && page && <SourcesPanel page={page} stale={sources.isError} />}
+          {!hidden && page && <SourcesPanel page={page} stale={sources.isError} channel={channel.data} />}
           {!hidden && sources.isError && !page && (
             <p className="text-2xs text-danger">Impossible de lire l'état des sources : {explain(sources.error)}</p>
           )}

@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import type { SourceInfo, SourcesPage } from './conversationsApi'
+import { chatChannel } from './chats/chatTestSupport'
 import { SourcesPanel } from './SourcesPanel'
 import { isLate } from './vocabulary'
 
@@ -75,4 +76,14 @@ test('a failed refresh keeps the panel, marked stale', () => {
   render(<SourcesPanel page={page([source({})])} stale />)
   expect(screen.getByText(/État des sources non à jour/)).toBeInTheDocument()
   expect(screen.getByRole('listitem')).toHaveTextContent('À jour')
+})
+
+test('the chat channel line only shows when the channel is given', () => {
+  const { rerender } = render(<SourcesPanel page={page([source({})])} stale={false} />)
+  expect(screen.queryByLabelText('Canal du chat')).toBeNull()
+  rerender(<SourcesPanel page={page([source({})])} stale={false} channel={chatChannel({ state: 'outdated', code: 'gateway_outdated' })} />)
+  expect(screen.getByLabelText('Canal du chat')).toHaveTextContent('Canal de Helios')
+  expect(screen.getByLabelText('Canal du chat')).toHaveTextContent('trop ancienne')
+  // The list of sources keeps its own lines.
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
 })

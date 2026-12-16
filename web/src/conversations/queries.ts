@@ -24,7 +24,7 @@ export function pollMs(sources: SourcesPage | undefined): number {
 }
 
 // Local server: always try. Bodies are not kept past a minute once unused (`no-store` on the server).
-const common = { networkMode: 'always', gcTime: 60_000, retry: retryConversation, retryDelay } as const
+export const common = { networkMode: 'always', gcTime: 60_000, retry: retryConversation, retryDelay } as const
 
 export function useSources(enabled: boolean) {
   return useQuery({
