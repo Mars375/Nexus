@@ -146,3 +146,40 @@ test.each([
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(window.location.hash).toBe(hash)
 })
+
+const GESTURING = 'Suppression impossible tant qu’un geste sur un message est en cours.'
+const lostTurn = (held: Promise<Response>) =>
+  chatThreadApi({
+    messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state: 'unknown', state_code: 'turn_lost' })])),
+    place: (ref) => json(200, chatPlace(ref, 'unknown', ['resolve_lost', 'abandon'], 'turn_lost')),
+    gesture: () => held,
+  })
+
+test('a gesture in flight: deletion is off and says why, until the gesture ends', async () => {
+  const held = deferred<Response>()
+  lostTurn(held.promise)
+  mount(thread)
+  fireEvent.click(await screen.findByRole('button', { name: 'Clore' }))
+  const button = screen.getByRole('button', { name: 'Supprimer la discussion' })
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleDescription(GESTURING)
+  await act(async () => { held.resolve(refusal(409, 'turn_not_lost', 'x')) })
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(screen.queryByText(GESTURING)).toBeNull()
+})
+
+test('a gesture that starts with the dialog already open turns its confirmation off', async () => {
+  const held = deferred<Response>()
+  const calls = lostTurn(held.promise)
+  mount(thread)
+  await screen.findByRole('button', { name: 'Clore' })
+  const dialog = await open()
+  // Behind the modal dialog: hidden from the roles, still clickable by a script.
+  fireEvent.click(screen.getByRole('button', { name: 'Clore', hidden: true }))
+  expect(confirmIn(dialog)).toBeDisabled()
+  expect(dialog).toHaveTextContent(GESTURING)
+  fireEvent.click(confirmIn(dialog))
+  expect(removals(calls)).toHaveLength(0)
+  await act(async () => { held.resolve(refusal(409, 'turn_not_lost', 'x')) })
+  await waitFor(() => expect(confirmIn(dialog)).toBeEnabled())
+})

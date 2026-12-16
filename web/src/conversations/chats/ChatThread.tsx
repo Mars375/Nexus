@@ -101,6 +101,7 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
         <DeleteChatDialog
           chat={chat}
           busy={messages.some((m) => m.direction === 'out' && (m.state === 'submitting' || m.state === 'admitted'))}
+          gesturing={Object.values(gestures.pending).some(Boolean)}
           onPending={setDeleting}
           onGone={thread.markGone}
           onFailed={thread.refresh}
