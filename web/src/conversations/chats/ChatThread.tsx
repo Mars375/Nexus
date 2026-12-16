@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/ui'
 import { conversationHash } from '../route'
 import { authorLabel, plural } from '../vocabulary'
@@ -40,6 +40,7 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   const updateDraft = useCallback((change: (now: typeof draft) => typeof draft) => drafts.update(chat, change), [drafts, chat])
   const send = useChatSend({ chat, draft, setDraft, updateDraft, onChanged: thread.refresh })
   const gestures = useChatGestures({ onChanged: thread.refresh })
+  const [deleting, setDeleting] = useState(false)
   const { messages } = thread
   const channelOff = channel?.state === 'disabled'
   // What the server served, only while the message is still in the state it was read in. With
@@ -71,7 +72,8 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
     top.current = el.scrollTop
   })
 
-  if (thread.status === 'gone') {
+  // A read may see the 404 before the DELETE is answered: the dialog stays until it is.
+  if (thread.status === 'gone' && !deleting) {
     return (
       <div className="grid content-start gap-2 p-5">
         <h2 className="font-orbital-display text-lg font-semibold">Discussion introuvable</h2>
@@ -99,6 +101,7 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
         <DeleteChatDialog
           chat={chat}
           busy={messages.some((m) => m.direction === 'out' && (m.state === 'submitting' || m.state === 'admitted'))}
+          onPending={setDeleting}
           onGone={thread.markGone}
           onFailed={thread.refresh}
         />

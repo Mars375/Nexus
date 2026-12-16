@@ -121,3 +121,28 @@ test('left before the answer: the URL is not moved, the deleted body still leave
   expect(window.location.hash).toBe('#/conversations/nx-chat-2')
   expect(view.client.getQueryData(KEY)).toBeUndefined()
 })
+
+test.each([
+  ['204', () => new Response(null, { status: 204 }), '#/conversations'],
+  ['no answer', () => Promise.reject(new TypeError('network')), '#/conversations/nx-chat-1'],
+])('a read sees the 404 before the DELETE is answered (%s): the dialog stays until the request ends', async (_name, reply, hash) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const held = deferred<void>()
+  let gone = false
+  withState('answered', {
+    messages: (params) => (gone
+      ? refusal(404, 'chat_not_found', 'discussion introuvable')
+      : json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1)]))),
+    remove: () => held.promise.then(reply),
+  })
+  mount(thread)
+  fireEvent.click(confirmIn(await open()))
+  gone = true
+  await act(() => vi.advanceTimersByTimeAsync(30_100))
+  const dialog = screen.getByRole('dialog', { name: 'Supprimer la discussion ?' })
+  expect(confirmIn(dialog)).toBeDisabled()
+  await act(async () => { held.resolve() })
+  expect(await screen.findByRole('heading', { name: 'Discussion introuvable' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(window.location.hash).toBe(hash)
+})

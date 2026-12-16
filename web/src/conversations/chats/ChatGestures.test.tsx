@@ -297,3 +297,23 @@ test('a mismatch whose re-read fails does not keep the fast pace', async () => {
   await act(() => vi.advanceTimersByTimeAsync(20_000))
   expect(pageReads(calls).length).toBe(pages)
 })
+
+test.each([
+  ['accepted', () => answer({ state: 'abandoned' }), false],
+  ['refused', () => refusal(409, 'wrong_state', 'x'), true],
+])('a read sees `abandoned` before the POST is answered (%s): the dialog stays until the gesture ends', async (_name, reply, refused) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const held = deferred<Response>()
+  const server = one(UNKNOWN, { gesture: () => held.promise })
+  mount(thread())
+  fireEvent.click(await screen.findByRole('button', { name: 'Abandonner' }))
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Abandonner le message' }))
+  server.move({ state: 'abandoned', actions: [] })
+  await act(() => vi.advanceTimersByTimeAsync(30_100))
+  await screen.findByText('Abandonné')
+  const dialog = screen.getByRole('dialog', { name: 'Abandonner ce message ?' })
+  expect(within(dialog).getByRole('button', { name: 'Annuler' })).toBeDisabled()
+  await act(async () => { held.resolve(reply()) })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(within(items()[0]).queryByRole('alert') !== null).toBe(refused)
+})

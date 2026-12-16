@@ -19,8 +19,9 @@ export function ChatGestures({ message, actions, pending, note, onRun }: Props) 
   const [abandoning, setAbandoning] = useState(false)
   const offered = gestureButtons(actions)
   const canAbandon = actions.includes('abandon')
-  // A gesture that is no longer offered takes its dialog with it, and it does not come back by itself.
-  if (abandoning && !canAbandon) setAbandoning(false)
+  // A gesture that is no longer offered takes its dialog with it, and it does not come back by
+  // itself. Not while it is in flight: a read may see `abandoned` before the POST is answered.
+  if (abandoning && !canAbandon && !pending) setAbandoning(false)
   const failure = note && 'error' in note ? note.error : null
   const unchanged = note && 'state' in note && note.state === message.state && note.code === message.state_code
   return (
@@ -41,7 +42,7 @@ export function ChatGestures({ message, actions, pending, note, onRun }: Props) 
       )}
       {failure && <p role="alert" className="text-xs text-danger">{failure}</p>}
       {unchanged && <p role="status" className="text-xs text-muted">Demande prise en compte : l’état n’a pas changé.</p>}
-      <Dialog open={abandoning && canAbandon} onOpenChange={(open) => { if (!open && !pending) setAbandoning(false) }} title="Abandonner ce message ?">
+      <Dialog open={abandoning && (canAbandon || pending)} onOpenChange={(open) => { if (!open && !pending) setAbandoning(false) }} title="Abandonner ce message ?">
         <div className="grid gap-3">
           <p className="text-sm">
             Nexus n’attend plus de réponse et la discussion redevient libre. Helios n’est pas prévenu : un tour encore

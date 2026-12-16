@@ -17,11 +17,13 @@ type Props = {
   chat: string
   /** A message is `submitting` or `admitted`. */
   busy: boolean
+  /** The request is in flight: the thread must keep this dialog mounted meanwhile. */
+  onPending: (pending: boolean) => void
   onGone: () => void
   onFailed: () => unknown
 }
 
-export function DeleteChatDialog({ chat, busy, onGone, onFailed }: Props) {
+export function DeleteChatDialog({ chat, busy, onPending, onGone, onFailed }: Props) {
   const client = useQueryClient()
   const why = useId()
   const [open, setOpen] = useState(false)
@@ -48,6 +50,7 @@ export function DeleteChatDialog({ chat, busy, onGone, onFailed }: Props) {
     if (sending.current) return
     sending.current = true
     setPending(true)
+    onPending(true)
     setError(null)
     try {
       await chatsApi.remove(chat)
@@ -60,7 +63,10 @@ export function DeleteChatDialog({ chat, busy, onGone, onFailed }: Props) {
       }
     } finally {
       sending.current = false
-      if (mounted.current) setPending(false)
+      if (mounted.current) {
+        setPending(false)
+        onPending(false)
+      }
     }
   }
 
