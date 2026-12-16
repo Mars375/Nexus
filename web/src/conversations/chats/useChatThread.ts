@@ -11,7 +11,7 @@ import { useRef, useState } from 'react'
 import { chatsKey } from './chatQueries'
 import { common } from '../queries'
 import { explain, isGone } from '../conversationsApi'
-import { latestOutgoing, mayHaveGestures, mergeMessages, MOVING, pollInterval } from './chatThreadModel'
+import { latestOutgoing, mayHaveGestures, mergeMessages, MOVING, POLL_FAST_MS, pollInterval, servedAhead } from './chatThreadModel'
 import { chatsApi, type ChatMessage, type ChatPlace, type ChatThread, type Served } from './chatsApi'
 
 type ThreadData = {
@@ -88,8 +88,15 @@ export function useChatThread(ref: string, enabled: boolean) {
       }
       return finish({ thread, messages, moreBefore: held.moreBefore })
     },
-    // A discussion that is gone is not read again.
-    refetchInterval: (q) => (q.state.data && !goneSeen && !isGone(q.state.error) ? pollInterval(q.state.data.messages) : false),
+    // A discussion that is gone is not read again. A message the server already moved on is read
+    // again at once: the next pass re-reads its place before `after=` and applies it. Not after a
+    // failed read, which keeps the usual pace.
+    refetchInterval: (q) => {
+      const data = q.state.data
+      if (!data || goneSeen || isGone(q.state.error)) return false
+      const behind = !q.state.error && !data.stateError && servedAhead(data.messages, data.served)
+      return behind ? POLL_FAST_MS : pollInterval(data.messages)
+    },
     enabled: enabled && !goneSeen,
     refetchOnWindowFocus: false,
     ...common,

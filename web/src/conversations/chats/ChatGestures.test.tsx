@@ -254,3 +254,46 @@ test('a refused Abandonner closes the dialog, so the reason is read under the me
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(within(items()[0]).getByRole('alert')).toHaveTextContent('Un geste est déjà en cours')
 })
+
+/** The message settles between the page read and its place read: the page says `reply_timeout`. */
+function settledInBetween(now: Spot, failingAfterFirst = false) {
+  let places = 0
+  return chatThreadApi({
+    messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state: 'unknown', state_code: 'reply_timeout' })])),
+    place: (ref) => (++places > 1 && failingAfterFirst
+      ? refusal(500, 'index_error', 'x')
+      : json(200, chatPlace(ref, now.state, [...(now.actions ?? [])], now.code ?? null))),
+  })
+}
+const placeReads = (calls: Call[]) => calls.filter((c) => c.path === '/api/chats/messages/nx-chatmsg-1')
+
+test.each([
+  ['a final state', { state: 'cancelled' }, 'Arrêté', [], true],
+  ['another code', { state: 'unknown', code: 'turn_lost', actions: ['resolve_lost', 'abandon'] }, 'Tour perdu', ['Clore', 'Abandonner'], false],
+] as const)('%s served ahead of the page: read again after 2 s, then at the usual pace', async (_name, now, label, offered, free) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const calls = settledInBetween(now)
+  mount(thread())
+  await screen.findByText('Issue inconnue')
+  await act(() => vi.advanceTimersByTimeAsync(2_100))
+  expect(await screen.findByText(label)).toBeInTheDocument()
+  expect(buttons(items()[0])).toEqual(offered)
+  const box = screen.getByRole('textbox', { name: 'Message à Helios' })
+  if (free) expect(box).toBeEnabled()
+  else expect(box).toBeDisabled()
+  const [pages, places] = [pageReads(calls).length, placeReads(calls).length]
+  await act(() => vi.advanceTimersByTimeAsync(20_000))
+  expect([pageReads(calls).length, placeReads(calls).length]).toEqual([pages, places])
+})
+
+test('a mismatch whose re-read fails does not keep the fast pace', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const calls = settledInBetween({ state: 'cancelled' }, true)
+  mount(thread())
+  await screen.findByText('Issue inconnue')
+  await act(() => vi.advanceTimersByTimeAsync(2_100))
+  expect(await screen.findByText(/état du dernier message non relu/)).toBeInTheDocument()
+  const pages = pageReads(calls).length
+  await act(() => vi.advanceTimersByTimeAsync(20_000))
+  expect(pageReads(calls).length).toBe(pages)
+})
