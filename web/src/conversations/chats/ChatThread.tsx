@@ -3,11 +3,14 @@ import { Button } from '@/ui'
 import { conversationHash } from '../route'
 import { authorLabel, plural } from '../vocabulary'
 import { ChatComposer } from './ChatComposer'
+import { ChatGestures } from './ChatGestures'
 import { useChatDrafts, type ChatDrafts } from './chatDrafts'
 import { ChatMessageItem } from './ChatMessageItem'
 import { composerLock } from './chatStates'
 import type { ChatChannel } from './chatsApi'
 import { latestOutgoing } from './chatThreadModel'
+import { DeleteChatDialog } from './DeleteChatDialog'
+import { useChatGestures } from './useChatGestures'
 import { useChatSend } from './useChatSend'
 import { useChatThread } from './useChatThread'
 
@@ -36,9 +39,18 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   const setDraft = useCallback((next: typeof draft) => drafts.set(chat, next), [drafts, chat])
   const updateDraft = useCallback((change: (now: typeof draft) => typeof draft) => drafts.update(chat, change), [drafts, chat])
   const send = useChatSend({ chat, draft, setDraft, updateDraft, onChanged: thread.refresh })
+  const gestures = useChatGestures({ onChanged: thread.refresh })
   const { messages } = thread
+  const channelOff = channel?.state === 'disabled'
+  // What the server served, only while the message is still in the state it was read in. With
+  // the channel off it refuses every gesture but Abandonner.
+  const actionsOf = (m: (typeof messages)[number]) => {
+    const now = thread.served[m.id]
+    if (!now || now.state !== m.state || now.code !== m.state_code) return []
+    return channelOff ? now.actions.filter((action) => action === 'abandon') : now.actions
+  }
   const latest = latestOutgoing(messages)
-  const lock = channel?.state === 'disabled' ? CHANNEL_OFF : (composerLock(latest?.state ?? null)?.text ?? null)
+  const lock = channelOff ? CHANNEL_OFF : (composerLock(latest?.state ?? null)?.text ?? null)
 
   // Scroll follows real changes only: the end when opened or when the reader was there. An older
   // page landing above keeps the reader on the same message: what was added above it is added to
@@ -84,6 +96,12 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
       <header className="grid gap-0.5 border-b border-line px-5 pt-4 pb-3">
         <h2 className="font-orbital-display text-lg font-semibold tracking-[0.04em]">{meta.title ?? 'Discussion sans titre'}</h2>
         <p className="text-2xs text-muted">{authorLabel(meta.agent)} · {plural(meta.message_count, 'message', 'messages')}</p>
+        <DeleteChatDialog
+          chat={chat}
+          busy={messages.some((m) => m.direction === 'out' && (m.state === 'submitting' || m.state === 'admitted'))}
+          onGone={thread.markGone}
+          onFailed={thread.refresh}
+        />
         {thread.stale && (
           <p role="status" className="flex items-center gap-2 text-xs text-attention">
             Fil non à jour : {thread.stale}
@@ -108,7 +126,22 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
         {thread.olderError && <p role="status" className="mb-2 text-xs text-attention">Messages précédents non lus : {thread.olderError}</p>}
         {messages.length === 0 && <p className="text-sm text-muted">Aucun message : écris le premier à Helios.</p>}
         <ol aria-label="Messages" className="grid gap-2">
-          {messages.map((m) => <li key={m.id} data-id={m.id} className="min-w-0"><ChatMessageItem message={m} /></li>)}
+          {messages.map((m) => (
+            <li key={m.id} data-id={m.id} className="min-w-0">
+              <ChatMessageItem
+                message={m}
+                gestures={
+                  <ChatGestures
+                    message={m}
+                    actions={actionsOf(m)}
+                    pending={gestures.pending[m.id] === true}
+                    note={gestures.notes[m.id]}
+                    onRun={(action) => gestures.run(m, action)}
+                  />
+                }
+              />
+            </li>
+          ))}
         </ol>
       </div>
       <ChatComposer draft={draft} onText={(text) => setDraft({ ...draft, text })} lock={lock} send={send} />

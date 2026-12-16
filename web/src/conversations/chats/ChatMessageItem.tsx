@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import type { ReactNode } from 'react'
 import { formatDateTime } from '@/format'
 import { authorLabel } from '../vocabulary'
 import { ChatMessageState } from './ChatMessageState'
@@ -8,8 +9,8 @@ const Badge = ({ children }: { children: string }) => (
   <span className="rounded-sm border border-line px-1.5 py-px text-2xs text-muted">{children}</span>
 )
 
-/** One message, plain text (never markup); Loïc's carry their state, Helios's never do. */
-export function ChatMessageItem({ message }: { message: ChatMessage }) {
+/** One message, plain text (never markup); Loïc's carry their state (and its gestures), Helios's never do. */
+export function ChatMessageItem({ message, gestures }: { message: ChatMessage; gestures?: ReactNode }) {
   const out = message.direction === 'out'
   const readable = !Number.isNaN(Date.parse(message.at))
   return (
@@ -25,6 +26,7 @@ export function ChatMessageItem({ message }: { message: ChatMessage }) {
       </header>
       <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere">{message.body}</p>
       {out && <div className="mt-1"><ChatMessageState state={message.state} code={message.state_code} /></div>}
+      {out && gestures}
     </article>
   )
 }

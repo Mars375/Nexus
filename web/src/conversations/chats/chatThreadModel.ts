@@ -31,6 +31,14 @@ export function latestOutgoing(messages: ChatMessage[]): ChatMessage | null {
   return null
 }
 
+/**
+ * The outgoing messages a gesture may apply to: only there is it worth asking the server which
+ * ones it serves (it alone decides; `retry` is for the latest outgoing message only).
+ */
+export function mayHaveGestures(m: ChatMessage, latest: ChatMessage | null): boolean {
+  return m.direction === 'out' && (m.state === 'admitted' || m.state === 'unknown' || (m === latest && m.state === 'failed'))
+}
+
 /** 2 s while the latest outgoing message waits for its reply, then 30 s. */
 export function pollInterval(messages: ChatMessage[]): number {
   const last = latestOutgoing(messages)

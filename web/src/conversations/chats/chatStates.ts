@@ -83,6 +83,9 @@ const CODE_REASON: Record<string, string> = {
   gateway_incompatible: 'La passerelle de Helios est incompatible avec cette version de Nexus.',
 }
 
+/** Why the gateway cannot carry a request, from its fixed code; null for a code of a newer server. */
+export const gatewayReason = (code: string): string | null => (Object.hasOwn(CODE_REASON, code) ? CODE_REASON[code] : null)
+
 const STATE_REASON: Record<string, string> = {
   disabled: 'Le canal du chat est éteint.',
   unavailable: 'Le canal de Helios est indisponible.',
