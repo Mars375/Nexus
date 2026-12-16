@@ -160,18 +160,22 @@ test('the channel off disables the composer with its reason; any other state lea
   expect(box()).toBeEnabled()
 })
 
-test('the text typed while the thread is locked is kept when it frees', async () => {
+test('a draft held while a reply is awaited is still there when the composer frees', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   let state = 'admitted'
   chatThreadApi({
     messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state })])),
     place: () => json(200, { message: 'nx-chatmsg-1', thread: 'nx-chat-1', thread_cursor: 'x', direction: 'out', state, state_code: null, actions: [], source: 'nexus.db', measured_at: '2026-12-16T10:00:00+00:00' }),
   })
-  mount(thread())
+  const drafts = { get: () => ({ text: 'brouillon', key: null }), set: () => {} }
+  mount(<ChatThread chat="nx-chat-1" enabled channel={undefined} drafts={drafts} />)
   await screen.findByText('corps 1')
+  expect(box()).toBeDisabled()
+  expect(box()).toHaveValue('brouillon')
   state = 'answered'
   await act(() => vi.advanceTimersByTimeAsync(2_100))
   await waitFor(() => expect(box()).toBeEnabled())
+  expect(box()).toHaveValue('brouillon')
 })
 
 // Masking confirmation (spec §3.4).

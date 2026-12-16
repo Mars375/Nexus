@@ -314,3 +314,15 @@ test('a creation that lands after the screen was left does not move the URL', as
   await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
   expect(window.location.hash).toBe('#/conversations')
 })
+
+test('the text typed in a discussion survives a trip to « Sessions lues » and back', async () => {
+  api()
+  const { rerenderWith } = mount(view('#/conversations/nx-chat-1'))
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Message à Helios' }), { target: { value: 'brouillon' } })
+  fireEvent.click(toggle('Sessions lues'))
+  rerenderWith(view('#/conversations'))
+  expect(screen.queryByRole('textbox', { name: 'Message à Helios' })).toBeNull()
+  fireEvent.click(toggle('Discussions'))
+  rerenderWith(view('#/conversations/nx-chat-1'))
+  expect(await screen.findByRole('textbox', { name: 'Message à Helios' })).toHaveValue('brouillon')
+})
