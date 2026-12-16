@@ -99,11 +99,11 @@ const query = (params: Record<string, string | null | undefined>): string => {
 export const chatsApi = {
   list: (before: string | null, signal?: AbortSignal) =>
     request<ChatPage>(`/api/chats${query({ before })}`, { signal }),
-  /** Not idempotent: two requests make two empty discussions. */
   /** Same rules of `q` and same default limit as the sessions search; no filter. */
   search: (q: string, signal?: AbortSignal) =>
     request<{ hits: ChatHit[] }>(`/api/chats/search${query({ q })}`, { signal }),
-  create: (title?: string) =>
+  /** Not idempotent: two requests make two empty discussions. */
+  create:(title?: string) =>
     request<ChatThread>('/api/chats', { method: 'POST', body: JSON.stringify(title ? { agent: 'helios', title } : { agent: 'helios' }) }),
   messages: (ref: string, cursor: { after?: string; before?: string }, signal?: AbortSignal) =>
     request<ChatMessagePage>(`/api/chats/${encodeURIComponent(ref)}/messages${query(cursor)}`, { signal }),
