@@ -7,8 +7,8 @@ import { channelStatus } from './chatStates'
 import type { ChatChannel } from './chatsApi'
 
 /** « Nouvelle discussion avec Helios »: disabled, with its reason on screen, while the channel cannot carry one. */
-export function NewChat({ channel }: { channel: ChatChannel | undefined }) {
-  const status = channelStatus(channel)
+export function NewChat({ channel, failed = false }: { channel: ChatChannel | undefined; failed?: boolean }) {
+  const status = channelStatus(channel, failed)
   const create = useCreateChat()
   const why = useId()
   // One request per click run: `isPending` lags a render behind a second click of the same tick.

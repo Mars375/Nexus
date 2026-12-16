@@ -87,3 +87,11 @@ test('the chat channel line only shows when the channel is given', () => {
   // The list of sources keeps its own lines.
   expect(screen.getAllByRole('listitem')).toHaveLength(1)
 })
+
+test('the channel line is a status, and tells a failed read with or without a state kept', () => {
+  const { rerender } = render(<SourcesPanel page={page([source({})])} stale={false} channelFailed />)
+  expect(screen.getByRole('status', { name: 'Canal du chat' })).toHaveTextContent('lecture impossible')
+  rerender(<SourcesPanel page={page([source({})])} stale={false} channel={chatChannel()} channelFailed />)
+  expect(screen.getByRole('status', { name: 'Canal du chat' })).toHaveTextContent('Canal de Helios : prêt')
+  expect(screen.getByRole('status', { name: 'Canal du chat' })).toHaveTextContent('non à jour')
+})

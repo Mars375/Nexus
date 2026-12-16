@@ -19,13 +19,13 @@ function detail(source: SourceInfo): string | null {
 
 const bytes = (n: number) => (n < 1024 ? `${n} o` : n < 1 << 20 ? `${Math.round(n / 1024)} Kio` : `${(n / (1 << 20)).toFixed(1)} Mio`)
 
-export function SourcesPanel({ page, stale, channel }: { page: SourcesPage; stale: boolean; channel?: ChatChannel }) {
+export function SourcesPanel({ page, stale, channel, channelFailed = false }: { page: SourcesPage; stale: boolean; channel?: ChatChannel; channelFailed?: boolean }) {
   const now = useNow(10_000)
   const poll = page.poll_seconds
   const enabled = page.sources.filter((s) => s.enabled)
   return (
     <section aria-label="Sources des conversations" className="grid gap-1 text-2xs">
-      {channel && <ChannelLine channel={channel} />}
+      {(channel || channelFailed) && <ChannelLine channel={channel} failed={channelFailed} />}
       {stale && <p className="text-attention">État des sources non à jour : la dernière lecture a échoué.</p>}
       {enabled.length === 0 && (
         <p className="text-muted">Aucune source de conversations n'est activée. {DISABLED_HELP}</p>

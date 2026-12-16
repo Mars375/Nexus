@@ -10,7 +10,8 @@ export const CHANNEL_POLL_MS = 60_000
 
 /**
  * Newest first, one page per cursor, deduplicated by id: a chat that moves to the top between
- * two pages never comes twice. A refresh reads the loaded pages again from their own cursors.
+ * two pages never comes twice. A refresh reads the loaded pages again in order, each from the
+ * cursor the refreshed page before it gives (TanStack's refetch), so the pages stay contiguous.
  * The tab in the background does not poll (TanStack's default).
  */
 export function useChatList(enabled: boolean, interval: number) {
@@ -56,7 +57,8 @@ export function useCreateChat() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: () => chatsApi.create(),
-    onSettled: () => client.invalidateQueries({ queryKey: [...chatsKey, 'list'] }),
+    // Not awaited: the caller opens the new chat on the 201, whatever the list read that follows does.
+    onSettled: () => { void client.invalidateQueries({ queryKey: [...chatsKey, 'list'] }) },
     retry: false,
     networkMode: 'always',
   })

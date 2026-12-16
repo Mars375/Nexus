@@ -99,19 +99,25 @@ const STATE_LABEL: Record<string, { label: string; tone: Tone }> = {
   incompatible: { label: 'incompatible', tone: 'danger' },
 }
 
-export type ChannelStatus = { label: string; tone: Tone; canCreate: boolean; reason: string | null }
+export type ChannelStatus = { label: string; tone: Tone; canCreate: boolean; reason: string | null; stale: boolean }
 
 /** What the channel allows: only `ok` and `pending` let a discussion begin; any other state says why, in words. */
-export function channelStatus(channel: ChatChannel | undefined): ChannelStatus {
+export function channelStatus(channel: ChatChannel | undefined, failed = false): ChannelStatus {
   if (!channel) {
-    return { label: 'Canal de Helios : non lu', tone: 'muted', canCreate: false, reason: "L'état du canal de Helios n'est pas encore lu." }
+    return failed
+      ? { label: 'Canal de Helios : lecture impossible', tone: 'danger', canCreate: false, stale: false, reason: "L'état du canal de Helios n'a pas pu être lu." }
+      : { label: 'Canal de Helios : non lu', tone: 'muted', canCreate: false, stale: false, reason: "L'état du canal de Helios n'est pas encore lu." }
   }
   const known = Object.hasOwn(STATE_LABEL, channel.state)
   const shown = known ? STATE_LABEL[channel.state] : { label: 'état non reconnu', tone: 'unknown' as Tone }
-  const canCreate = channel.state === 'ok' || channel.state === 'pending'
+  // The last good state is kept on a failed refresh, but a creation is not allowed on what cannot be confirmed fresh.
+  const open = channel.state === 'ok' || channel.state === 'pending'
+  const canCreate = open && !failed
   const reason = canCreate
     ? null
+    : open
+      ? 'État du canal non relu : la dernière lecture a échoué.'
     : (channel.code !== null && Object.hasOwn(CODE_REASON, channel.code) ? CODE_REASON[channel.code] : null) ??
       (Object.hasOwn(STATE_REASON, channel.state) ? STATE_REASON[channel.state] : "État du canal non reconnu par cette version de l'interface.")
-  return { label: `Canal de Helios : ${shown.label}`, tone: shown.tone, canCreate, reason }
+  return { label: `Canal de Helios : ${shown.label}`, tone: shown.tone, canCreate, reason, stale: failed }
 }

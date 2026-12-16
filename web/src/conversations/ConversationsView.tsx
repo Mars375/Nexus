@@ -90,7 +90,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
           : `Aucune conversation dans les ${page?.window_days ?? 31} derniers jours.`
 
   if (mode === 'chats') {
-    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} interval={interval} toggle={toggle} />
+    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} toggle={toggle} />
   }
 
   return (
@@ -119,7 +119,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
             windowDays={page?.window_days ?? null}
             workspaceFiltered={filters.workspace !== ''}
           />
-          {!hidden && page && <SourcesPanel page={page} stale={sources.isError} channel={channel.data} />}
+          {!hidden && page && <SourcesPanel page={page} stale={sources.isError} channel={channel.data} channelFailed={channel.isError} />}
           {!hidden && sources.isError && !page && (
             <p className="text-2xs text-danger">Impossible de lire l'état des sources : {explain(sources.error)}</p>
           )}

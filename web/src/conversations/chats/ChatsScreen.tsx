@@ -14,6 +14,8 @@ type Props = {
   /** Locked or no token: no body, no request. */
   hidden: boolean
   channel: ChatChannel | undefined
+  /** The last read of the channel failed (its last good state, if any, is in `channel`). */
+  channelFailed: boolean
   /** The list's refresh period (the server's pass period, bounded). */
   interval: number
   /** The mode switch, drawn by the view under its heading. */
@@ -21,7 +23,7 @@ type Props = {
 }
 
 /** The « Discussions » mode of the Conversations view: the chats on the left, the open one on the right. */
-export function ChatsScreen({ route, hidden, channel, interval, toggle }: Props) {
+export function ChatsScreen({ route, hidden, channel, channelFailed, interval, toggle }: Props) {
   const list = useChatList(!hidden, interval)
   const open = route.chat ?? null
   return (
@@ -33,8 +35,8 @@ export function ChatsScreen({ route, hidden, channel, interval, toggle }: Props)
         <header className="grid gap-2 px-3 pt-5 pb-3">
           <h1 className="font-orbital-display text-2xl font-semibold uppercase tracking-[0.12em]">Conversations</h1>
           {toggle}
-          {!hidden && <ChannelLine channel={channel} withReason={false} />}
-          {!hidden && <NewChat channel={channel} />}
+          {!hidden && <ChannelLine channel={channel} failed={channelFailed} withReason={false} />}
+          {!hidden && <NewChat channel={channel} failed={channelFailed} />}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pb-4">
           {hidden ? null : (

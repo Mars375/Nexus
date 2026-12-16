@@ -14,15 +14,18 @@ type Api = {
   chats?: (params: URLSearchParams) => { chats: ChatThread[]; next_cursor: string | null }
   channel?: ChatChannel
   create?: () => Response | Promise<Response>
+  /** Overrides the channel answer (a failure, a hang). */
+  channelAnswer?: () => Response | Promise<Response>
+  list?: () => Response | Promise<Response>
 }
 
-function api({ chats = () => ({ chats: CHATS, next_cursor: null }), channel = chatChannel(), create }: Api = {}) {
+function api({ chats = () => ({ chats: CHATS, next_cursor: null }), channel = chatChannel(), create, channelAnswer, list }: Api = {}) {
   return serve((path, params, call) => {
     if (path === '/api/conversation-sources') return json(200, sourcesPage(undefined, 10))
     if (path === '/api/conversations') return json(200, { conversations: [conversation(1)], next_cursor: null })
-    if (path === '/api/chat-channels') return json(200, { channels: [channel] })
+    if (path === '/api/chat-channels') return channelAnswer ? channelAnswer() : json(200, { channels: [channel] })
     if (path === '/api/chats' && call.method === 'POST') return create ? create() : json(201, chat(9, { title: null, message_count: 0 }))
-    if (path === '/api/chats') return json(200, chats(params))
+    if (path === '/api/chats') return list ? list() : json(200, chats(params))
     return json(404, {})
   })
 }
@@ -104,24 +107,70 @@ test('the list is asked from the server, newest first, and older pages by cursor
   expect(calls.filter((c) => c.path === '/api/chats' && c.method === 'GET').at(-1)?.params.get('before')).toBe('c1.p2')
 })
 
-test('a refresh keeps the open chat and the loaded page, and a chat that moves up is not shown twice', async () => {
+/** A server that honours `before` (the id of the last row read) over newest-first data. */
+const paged = (data: () => ChatThread[], size: number) => (params: URLSearchParams) => {
+  const all = data()
+  const before = params.get('before')
+  const start = before ? all.findIndex((c) => c.id === before) + 1 : 0
+  const rows = all.slice(start, start + size)
+  return { chats: rows, next_cursor: start + size < all.length ? rows.at(-1)!.id : null }
+}
+
+test('a refresh keeps the open chat and every loaded row, and a chat that moves up is not shown twice', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  let refreshed = false
-  api({
-    chats: (params) => params.get('before') === 'c1.p2'
-      ? { chats: [chat(3)], next_cursor: null }
-      : refreshed ? { chats: [chat(3), chat(1)], next_cursor: 'c1.p2' } : { chats: [chat(1), chat(2)], next_cursor: 'c1.p2' },
-  })
+  let data = [chat(1), chat(2), chat(3)]
+  api({ chats: paged(() => data, 2) })
   mount(view('#/conversations/nx-chat-1'))
   await waitFor(() => expect(chatRows()).toHaveLength(2))
   fireEvent.click(screen.getByRole('button', { name: 'Discussions plus anciennes' }))
   await waitFor(() => expect(chatRows()).toHaveLength(3))
-  refreshed = true
+  // Chat 3 got a message and moved to the top; the loaded pages are read again, each from its cursor.
+  data = [chat(3), chat(1), chat(2)]
   await act(() => vi.advanceTimersByTimeAsync(10_000))
   await waitFor(() => expect(chatRows().map((r) => within(r).getByRole('link').textContent)).toEqual([
-    expect.stringContaining('Discussion 3'), expect.stringContaining('Discussion 1'),
+    expect.stringContaining('Discussion 3'), expect.stringContaining('Discussion 1'), expect.stringContaining('Discussion 2'),
   ]))
   expect(within(chatRows()[1]).getByRole('link')).toHaveAttribute('aria-current', 'page')
+})
+
+test('a creation navigates on the 201 even when the list read that follows hangs or fails', async () => {
+  let created = false
+  const calls = api({
+    create: () => { created = true; return json(201, chat(9)) },
+    list: () => (created ? new Promise<Response>(() => {}) : json(200, { chats: CHATS, next_cursor: null })),
+  })
+  mount(view('#/conversations/nx-chat-1'))
+  await waitFor(() => expect(newChat()).toBeEnabled())
+  fireEvent.click(newChat())
+  await waitFor(() => expect(window.location.hash).toBe('#/conversations/nx-chat-9'))
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+})
+
+test('the channel unreadable: a line and a reason in both modes, never a silent « non lu »', async () => {
+  api({ channelAnswer: () => refusal(404, 'x', 'absent') })
+  mount(view())
+  const line = await screen.findByLabelText('Canal du chat')
+  expect(line).toHaveTextContent('lecture impossible')
+  fireEvent.click(toggle('Discussions'))
+  await waitFor(() => expect(newChat()).toBeDisabled())
+  expect(screen.getByTestId('new-chat-reason')).toHaveTextContent("L'état du canal de Helios n'a pas pu être lu.")
+})
+
+test('a good channel read, then a failed refresh: warned and the creation refused until the next success', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  let fail = false
+  api({ channelAnswer: () => (fail ? refusal(404, 'x', 'absent') : json(200, { channels: [chatChannel()] })) })
+  mount(view('#/conversations/nx-chat-1'))
+  await waitFor(() => expect(newChat()).toBeEnabled())
+  fail = true
+  await act(() => vi.advanceTimersByTimeAsync(61_000))
+  await waitFor(() => expect(newChat()).toBeDisabled())
+  expect(screen.getByTestId('new-chat-reason')).toHaveTextContent('État du canal non relu : la dernière lecture a échoué.')
+  expect(screen.getByLabelText('Canal du chat')).toHaveTextContent('Canal de Helios : prêt')
+  fail = false
+  await act(() => vi.advanceTimersByTimeAsync(61_000))
+  await waitFor(() => expect(newChat()).toBeEnabled())
+  expect(screen.queryByTestId('new-chat-reason')).toBeNull()
 })
 
 test.each<[string, Partial<ChatChannel>, RegExp]>([

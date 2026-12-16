@@ -82,3 +82,16 @@ test.each([
 test('a channel not read yet refuses too, and says it is being read', () => {
   expect(channelStatus(undefined)).toMatchObject({ canCreate: false, reason: "L'état du canal de Helios n'est pas encore lu." })
 })
+
+test('a failed read of the channel: no data says it could not be read; kept data is stale and refuses a creation', () => {
+  expect(channelStatus(undefined, true)).toMatchObject({
+    label: 'Canal de Helios : lecture impossible', canCreate: false, stale: false,
+    reason: "L'état du canal de Helios n'a pas pu être lu.",
+  })
+  expect(channelStatus(channel({}), true)).toMatchObject({
+    label: 'Canal de Helios : prêt', canCreate: false, stale: true, reason: 'État du canal non relu : la dernière lecture a échoué.',
+  })
+  // A refusal the server already explained keeps its own reason.
+  expect(channelStatus(channel({ state: 'outdated', code: 'gateway_outdated' }), true).reason).toMatch(/trop ancienne/)
+  expect(channelStatus(channel({}), false).stale).toBe(false)
+})
