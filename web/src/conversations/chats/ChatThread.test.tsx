@@ -216,3 +216,20 @@ test('a discussion deleted while open empties the thread and stops reading it', 
   await act(() => vi.advanceTimersByTimeAsync(65_000))
   expect(reads(calls).length).toBe(before)
 })
+
+test('a 404 on older messages is a gone discussion too: emptied at once, not read again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const calls = chatThreadApi({
+    messages: (params) => (params.get('before')
+      ? refusal(404, 'chat_not_found', 'discussion introuvable')
+      : json(200, chatMessagePage([chatMessage(2), chatMessage(3)], { more_before: true }))),
+  })
+  mount(thread())
+  await screen.findByText('corps 3')
+  fireEvent.click(screen.getByRole('button', { name: 'Messages précédents' }))
+  expect(await screen.findByRole('heading', { name: 'Discussion introuvable' })).toBeInTheDocument()
+  expect(screen.queryByText('corps 3')).toBeNull()
+  const before = reads(calls).length
+  await act(() => vi.advanceTimersByTimeAsync(65_000))
+  expect(reads(calls).length).toBe(before)
+})

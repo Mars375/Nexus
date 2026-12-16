@@ -21,6 +21,8 @@ const MAX_PAGES = 5
 export function useChatThread(ref: string, enabled: boolean) {
   const client = useQueryClient()
   const key = [...chatsKey, 'thread', ref]
+  // A 404 met on an older page: the discussion is gone, whatever the poll last saw.
+  const [goneOlder, setGoneOlder] = useState(false)
   const query = useQuery({
     queryKey: key,
     queryFn: async ({ signal }): Promise<ThreadData> => {
@@ -52,7 +54,7 @@ export function useChatThread(ref: string, enabled: boolean) {
       return { thread, messages, moreBefore: held.moreBefore }
     },
     // A discussion that is gone is not read again.
-    refetchInterval: (q) => (q.state.data && !isGone(q.state.error) ? pollInterval(q.state.data.messages) : false),
+    refetchInterval: (q) => (q.state.data && !goneOlder && !isGone(q.state.error) ? pollInterval(q.state.data.messages) : false),
     enabled,
     refetchOnWindowFocus: false,
     ...common,
@@ -75,7 +77,8 @@ export function useChatThread(ref: string, enabled: boolean) {
       const page = await chatsApi.messages(ref, { before: first.cursor })
       setOlder({ messages: mergeMessages(older?.messages ?? [], page.messages), more: page.more_before })
     } catch (error) {
-      setOlderError(explain(error))
+      if (isGone(error)) setGoneOlder(true)
+      else setOlderError(explain(error))
     } finally {
       busy.current = false
       setLoadingOlder(false)
@@ -87,7 +90,7 @@ export function useChatThread(ref: string, enabled: boolean) {
     messages,
     moreBefore: older ? older.more : (data?.moreBefore ?? false),
     // Gone wins over the bodies still held: they are no longer shown.
-    status: isGone(query.error) ? 'gone' : data ? 'ready' : query.isError ? 'error' : 'loading',
+    status: goneOlder || isGone(query.error) ? 'gone' : data ? 'ready' : query.isError ? 'error' : 'loading',
     stale: query.isError && data ? explain(query.error) : null,
     error: query.isError && !data ? explain(query.error) : null,
     reload: () => void query.refetch(),
