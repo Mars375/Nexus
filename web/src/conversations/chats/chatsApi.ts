@@ -65,6 +65,14 @@ export type ChatPlace = {
   measured_at: string
 }
 
+/** What `GET /api/chats/messages/{ref}` served for a message, in the state it was read. */
+export type Served = { state: string; code: string | null; actions: string[] }
+
+/** The gestures that talk to Hermes are bounded at 45 s by the server: never cut them at 10 s. */
+export const GESTURE_TIMEOUT_MS = 60_000
+const GESTURE_ROUTES: Record<string, string> = { retry: 'retry', readback: 'readback', stop: 'stop', resolve_lost: 'resolve-lost', abandon: 'abandon' }
+const REMOTE_GESTURES = new Set(['readback', 'stop', 'resolve_lost'])
+
 export type SendBody = { text: string; client_key: string; confirm_redacted_sha256?: string }
 
 export const GATEWAY = 'hermes-gateway'
@@ -87,5 +95,15 @@ export const chatsApi = {
   /** 202 a new message, 200 the one an identical earlier send already made (same key and masked text). */
   send: (ref: string, body: SendBody) =>
     request<ChatMessage>(`/api/chats/${encodeURIComponent(ref)}/messages`, { method: 'POST', body: JSON.stringify(body) }),
+  /** No body; 200 or 202, the message as the server leaves it (idempotent). */
+  gesture: (msg: string, action: string) =>
+    request<ChatMessage>(
+      `/api/chats/messages/${encodeURIComponent(msg)}/${GESTURE_ROUTES[action]}`,
+      { method: 'POST' },
+      REMOTE_GESTURES.has(action) ? GESTURE_TIMEOUT_MS : undefined,
+    ),
+  /** Irreversible; 204, then 404. */
+  remove: (ref: string) =>
+    request<void>(`/api/chats/${encodeURIComponent(ref)}`, { method: 'DELETE', body: JSON.stringify({ confirm: true }) }),
   channels: (signal?: AbortSignal) => request<{ channels: ChatChannel[] }>('/api/chat-channels', { signal }),
 }

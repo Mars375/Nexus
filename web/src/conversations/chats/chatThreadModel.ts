@@ -1,6 +1,6 @@
 // Pure rules of an open native thread: merging pages, which message to follow, how fast to read.
 
-import type { ChatMessage } from './chatsApi'
+import type { ChatMessage, Served } from './chatsApi'
 
 export const POLL_FAST_MS = 2_000
 export const POLL_SLOW_MS = 30_000
@@ -29,6 +29,22 @@ export function mergeMessages(held: ChatMessage[], incoming: ChatMessage[]): Cha
 export function latestOutgoing(messages: ChatMessage[]): ChatMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].direction === 'out') return messages[i]
   return null
+}
+
+/**
+ * The outgoing messages a gesture may apply to: only there is it worth asking the server which
+ * ones it serves (it alone decides; `retry` is for the latest outgoing message only).
+ */
+export function mayHaveGestures(m: ChatMessage, latest: ChatMessage | null): boolean {
+  return m.direction === 'out' && (m.state === 'admitted' || m.state === 'unknown' || (m === latest && m.state === 'failed'))
+}
+
+/** A place read found a message further on than the page did: its state is not applied yet. */
+export function servedAhead(messages: ChatMessage[], served: Record<string, Served>): boolean {
+  return messages.some((m) => {
+    const now = served[m.id]
+    return now !== undefined && (now.state !== m.state || now.code !== m.state_code)
+  })
 }
 
 /** 2 s while the latest outgoing message waits for its reply, then 30 s. */

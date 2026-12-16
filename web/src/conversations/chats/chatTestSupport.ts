@@ -34,13 +34,25 @@ type ThreadApi = {
   messages?: (params: URLSearchParams) => Response | Promise<Response>
   place?: (ref: string) => Response | Promise<Response>
   send?: (body: unknown, call: Call) => Response | Promise<Response>
+  /** `POST /api/chats/messages/{ref}/<route>`. */
+  gesture?: (ref: string, route: string, call: Call) => Response | Promise<Response>
+  remove?: (body: unknown) => Response | Promise<Response>
 }
 
+/** What `GET /api/chats/messages/{ref}` answers for an outgoing message. */
+export const chatPlace = (ref: string, state: string, actions: string[] = [], code: string | null = null) => ({
+  message: ref, thread: 'nx-chat-1', thread_cursor: 'x', direction: 'out', state, state_code: code, actions,
+  source: 'nexus.db', measured_at: CHAT_AT,
+})
+
 /** `fetch` routed for one open thread (`nx-chat-1`): the page, the place of a message, the send. */
-export function chatThreadApi({ messages = () => json(200, chatMessagePage([])), place, send }: ThreadApi = {}) {
+export function chatThreadApi({ messages = () => json(200, chatMessagePage([])), place, send, gesture, remove }: ThreadApi = {}) {
   return serve((path, params, call) => {
     if (path === '/api/chats/nx-chat-1/messages' && call.method === 'GET') return messages(params)
     if (path === '/api/chats/nx-chat-1/messages' && call.method === 'POST') return send ? send(call.body, call) : json(202, chatMessage(1, { state: 'queued' }))
+    if (path === '/api/chats/nx-chat-1' && call.method === 'DELETE') return remove ? remove(call.body) : new Response(null, { status: 204 })
+    const acted = /^\/api\/chats\/messages\/([^/]+)\/([a-z-]+)$/.exec(path)
+    if (acted && call.method === 'POST') return gesture ? gesture(acted[1], acted[2], call) : json(404, {})
     if (path.startsWith('/api/chats/messages/')) return place ? place(path.split('/').at(-1)!) : json(404, {})
     return json(404, {})
   })

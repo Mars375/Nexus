@@ -5,7 +5,7 @@ import { ApiError } from '@/api'
 import { explain } from '../conversationsApi'
 import { composerLock } from './chatStates'
 
-const fixed: Record<string, string> = {
+export const fixed: Record<string, string> = {
   chat_capacity: 'Helios traite déjà quatre discussions ; réessayez dans un instant.',
   reply_pending: 'Helios n’a pas encore répondu au message précédent.',
   channel_disabled: 'Le canal du chat est éteint : rien n’a été envoyé.',
@@ -17,7 +17,7 @@ const fixed: Record<string, string> = {
   secret_in_client_key: 'Cet envoi a été refusé : renvoie le message.',
 }
 
-const wait = (seconds: number | null): string =>
+export const wait = (seconds: number | null): string =>
   seconds === null ? 'réessayez plus tard' : seconds < 60 ? `réessayez dans ${Math.max(1, seconds)} s` : `réessayez dans ${Math.ceil(seconds / 60)} min`
 
 export function sendRefusal(error: unknown): string {
