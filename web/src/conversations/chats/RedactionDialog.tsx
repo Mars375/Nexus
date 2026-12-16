@@ -9,7 +9,7 @@ export function RedactionDialog({ confirmation, pending, onConfirm, onCancel }: 
   onCancel: () => void
 }) {
   return (
-    <Dialog open={confirmation !== null} onOpenChange={(open) => !open && onCancel()} title="Texte masqué avant l’envoi">
+    <Dialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !pending) onCancel() }} title="Texte masqué avant l’envoi">
       {confirmation && (
         <div className="grid gap-3">
           <p className="text-sm">

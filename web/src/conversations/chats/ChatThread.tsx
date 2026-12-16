@@ -33,7 +33,8 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   const seen = useRef({ first: '', last: '' })
   const draft = drafts.get(chat)
   const setDraft = useCallback((next: typeof draft) => drafts.set(chat, next), [drafts, chat])
-  const send = useChatSend({ chat, draft, setDraft, onChanged: thread.refresh })
+  const updateDraft = useCallback((change: (now: typeof draft) => typeof draft) => drafts.update(chat, change), [drafts, chat])
+  const send = useChatSend({ chat, draft, setDraft, updateDraft, onChanged: thread.refresh })
   const { messages } = thread
   const latest = latestOutgoing(messages)
   const lock = channel?.state === 'disabled' ? CHANNEL_OFF : (composerLock(latest?.state ?? null)?.text ?? null)

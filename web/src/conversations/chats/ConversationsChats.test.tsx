@@ -326,3 +326,25 @@ test('the text typed in a discussion survives a trip to « Sessions lues » and 
   rerenderWith(view('#/conversations/nx-chat-1'))
   expect(await screen.findByRole('textbox', { name: 'Message à Helios' })).toHaveValue('brouillon')
 })
+
+test('a send refused because the channel was switched off re-reads the channel: locked and said at once', async () => {
+  let off = false
+  serve((path, _params, call) => {
+    if (path === '/api/conversation-sources') return json(200, sourcesPage())
+    if (path === '/api/chat-channels') return json(200, { channels: [off ? chatChannel({ enabled: false, state: 'disabled', code: 'channel_off' }) : chatChannel()] })
+    if (path === '/api/chats/nx-chat-1/messages' && call.method === 'POST') {
+      off = true
+      return refusal(409, 'channel_disabled', 'x')
+    }
+    if (path === '/api/chats/nx-chat-1/messages') return json(200, chatMessagePage([chatMessage(1), chatMessage(2)]))
+    return json(200, { chats: CHATS, next_cursor: null })
+  })
+  mount(view('#/conversations/nx-chat-1'))
+  const box = await screen.findByRole('textbox', { name: 'Message à Helios' })
+  await waitFor(() => expect(screen.getByLabelText('Canal du chat')).toHaveTextContent('prêt'))
+  fireEvent.change(box, { target: { value: 'salut' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+  await waitFor(() => expect(screen.getByLabelText('Canal du chat')).toHaveTextContent('éteint'))
+  expect(box).toBeDisabled()
+  expect(box).toHaveValue('salut')
+})

@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { clearToken, markUnlocked, setToken } from '@/auth'
 import { deferred, json, mount, refusal } from '../testSupport'
+import { useChatDrafts } from './chatDrafts'
 import { chatChannel, chatMessage, chatMessagePage, chatThreadApi } from './chatTestSupport'
 import type { ChatChannel } from './chatsApi'
 import { ChatThread } from './ChatThread'
@@ -167,7 +168,7 @@ test('a draft held while a reply is awaited is still there when the composer fre
     messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state })])),
     place: () => json(200, { message: 'nx-chatmsg-1', thread: 'nx-chat-1', thread_cursor: 'x', direction: 'out', state, state_code: null, actions: [], source: 'nexus.db', measured_at: '2026-12-16T10:00:00+00:00' }),
   })
-  const drafts = { get: () => ({ text: 'brouillon', key: null }), set: () => {} }
+  const drafts = { get: () => ({ text: 'brouillon', key: null }), set: () => {}, update: () => {} }
   mount(<ChatThread chat="nx-chat-1" enabled channel={undefined} drafts={drafts} />)
   await screen.findByText('corps 1')
   expect(box()).toBeDisabled()
@@ -234,4 +235,41 @@ test('masking: a confirmation without a readable masked text never opens an empt
   fireEvent.click(send())
   expect(await screen.findByRole('alert')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('a send that lands after the box was edited again does not wipe the newer text', async () => {
+  const held = deferred<Response>()
+  chatThreadApi({ messages: idle, send: () => held.promise })
+  const Switching = ({ open }: { open: boolean }) => {
+    const drafts = useChatDrafts()
+    return open ? <ChatThread chat="nx-chat-1" enabled channel={undefined} drafts={drafts} /> : null
+  }
+  const { rerenderWith } = mount(<Switching open />)
+  await screen.findByText('corps 2')
+  type('bonjour')
+  fireEvent.click(send())
+  // Away and back while the POST is in flight: the new composer is editable.
+  rerenderWith(<Switching open={false} />)
+  rerenderWith(<Switching open />)
+  await screen.findByText('corps 2')
+  type('bonjour, suite')
+  await act(async () => { held.resolve(json(202, chatMessage(3, { state: 'queued' }))) })
+  expect(box()).toHaveValue('bonjour, suite')
+})
+
+test('the masking dialog cannot be dismissed while the confirmed send is in flight', async () => {
+  const held = deferred<Response>()
+  let n = 0
+  chatThreadApi({ messages: idle, send: () => (n++ === 0 ? confirmRequired() : held.promise) })
+  mount(thread())
+  await screen.findByText('corps 2')
+  type('mon jeton secret')
+  fireEvent.click(send())
+  await screen.findByRole('dialog')
+  fireEvent.click(screen.getByRole('button', { name: 'Envoyer ce texte' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Modifier' })).toBeDisabled())
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  await act(async () => { held.resolve(json(202, chatMessage(3, { state: 'queued' }))) })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })

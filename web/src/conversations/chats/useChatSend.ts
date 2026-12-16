@@ -4,9 +4,11 @@
  * succeeds, so a retry after a lost answer is a replay the server recognises. A refusal keeps the
  * text. The masking confirmation is held here, never in the query cache.
  */
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '@/api'
-import { type ChatDraft, newSendKey } from './chatDrafts'
+import { type ChatDraft, EMPTY_DRAFT, newSendKey } from './chatDrafts'
+import { chatsKey } from './chatQueries'
 import { REFRESH_AFTER, sendRefusal } from './chatSendErrors'
 import { chatsApi } from './chatsApi'
 
@@ -14,9 +16,16 @@ export type Confirmation = { text: string; sha: string }
 
 const SHA = /^[0-9a-f]{64}$/
 
-type Options = { chat: string; draft: ChatDraft; setDraft: (draft: ChatDraft) => void; onChanged: () => void }
+type Options = {
+  chat: string
+  draft: ChatDraft
+  setDraft: (draft: ChatDraft) => void
+  updateDraft: (change: (draft: ChatDraft) => ChatDraft) => void
+  onChanged: () => void
+}
 
-export function useChatSend({ chat, draft, setDraft, onChanged }: Options) {
+export function useChatSend({ chat, draft, setDraft, updateDraft, onChanged }: Options) {
+  const client = useQueryClient()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirmation | null>(null)
@@ -37,7 +46,8 @@ export function useChatSend({ chat, draft, setDraft, onChanged }: Options) {
     setDraft({ text, key: { value: key, text } })
     try {
       await chatsApi.send(chat, { text, client_key: key, ...(sha ? { confirm_redacted_sha256: sha } : {}) })
-      setDraft({ text: '', key: null })
+      // Only what was sent is cleared: the box may have been edited meanwhile (another view of this chat).
+      updateDraft((now) => (now.text === text && now.key?.value === key ? EMPTY_DRAFT : now))
       if (mounted.current) setConfirm(null)
       onChanged()
     } catch (failure) {
@@ -54,7 +64,9 @@ export function useChatSend({ chat, draft, setDraft, onChanged }: Options) {
         return
       }
       setConfirm(null)
-      if (failure instanceof ApiError && failure.code === 'client_key_reused') setDraft({ text, key: null })
+      if (failure instanceof ApiError && failure.code === 'client_key_reused') updateDraft((now) => (now.key?.value === key ? { ...now, key: null } : now))
+      // The channel was switched off: its state on screen is read again now, not at the next minute.
+      if (failure instanceof ApiError && failure.code === 'channel_disabled') void client.invalidateQueries({ queryKey: [...chatsKey, 'channel'] })
       if (failure instanceof ApiError && REFRESH_AFTER.has(failure.code)) onChanged()
       setError(sendRefusal(failure))
     } finally {

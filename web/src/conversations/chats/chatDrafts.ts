@@ -5,7 +5,12 @@ export type ChatDraft = { text: string; key: { value: string; text: string } | n
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', key: null }
 
-export type ChatDrafts = { get: (chat: string) => ChatDraft; set: (chat: string, draft: ChatDraft) => void }
+export type ChatDrafts = {
+  get: (chat: string) => ChatDraft
+  set: (chat: string, draft: ChatDraft) => void
+  /** Changes the draft as it is now, not as it was when a request left. */
+  update: (chat: string, change: (draft: ChatDraft) => ChatDraft) => void
+}
 
 /**
  * Drafts live above the thread: a lock unmounts the thread (no body stays in the DOM) but not what
@@ -16,6 +21,7 @@ export function useChatDrafts(): ChatDrafts {
   return {
     get: (chat) => drafts[chat] ?? EMPTY_DRAFT,
     set: (chat, draft) => setDrafts((all) => ({ ...all, [chat]: draft })),
+    update: (chat, change) => setDrafts((all) => ({ ...all, [chat]: change(all[chat] ?? EMPTY_DRAFT) })),
   }
 }
 
