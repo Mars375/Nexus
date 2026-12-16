@@ -44,6 +44,8 @@ export function DeleteChatDialog({ chat, busy, gesturing, onPending, onGone, onF
   function deleted() {
     client.removeQueries({ queryKey: [...chatsKey, 'thread', chat] })
     void client.invalidateQueries({ queryKey: [...chatsKey, 'list'] })
+    // A search on screen must not keep its title and excerpts: dropped, then asked again.
+    void client.resetQueries({ queryKey: [...chatsKey, 'search'] })
     // Left meanwhile: the URL belongs to what Loïc is looking at now.
     if (!mounted.current) return
     setOpen(false)

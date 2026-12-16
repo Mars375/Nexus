@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Button } from '@/ui'
 import { explain, isGone } from '../conversationsApi'
-import { chatHash, conversationHash } from '../route'
+import { chatHash, conversationHash, parseConversationsHash } from '../route'
 import { useChatMessagePlace } from './chatQueries'
 
 type Props = { msg: string; enabled: boolean }
@@ -15,8 +15,9 @@ export function ChatMessageLocator({ msg, enabled }: Props) {
   const place = useChatMessagePlace(msg, enabled)
   const thread = place.data?.thread
   useEffect(() => {
-    if (thread) window.location.replace(chatHash(thread))
-  }, [thread])
+    // The hash may have moved before `hashchange` unmounts this: the newer choice stays.
+    if (thread && parseConversationsHash(window.location.hash).chatMessage === msg) window.location.replace(chatHash(thread))
+  }, [msg, thread])
 
   if (!enabled) return null
   if (place.isError && isGone(place.error)) {

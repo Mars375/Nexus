@@ -1,10 +1,10 @@
 // `#/conversations/nx-chatmsg-N` (« Née de » of a task born in the native chat, spec lot 2 §7.4).
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { clearToken, markUnlocked, setToken } from '@/auth'
 import { ConversationsView } from '../ConversationsView'
 import { parseConversationsHash } from '../route'
-import { json, mount, refusal, serve, sourcesPage } from '../testSupport'
+import { deferred, json, mount, refusal, serve, sourcesPage } from '../testSupport'
 import { ChatMessageLocator } from './ChatMessageLocator'
 import { chat, chatChannel, chatPlace } from './chatTestSupport'
 
@@ -72,4 +72,15 @@ test('the view resolves the route in « Discussions »', async () => {
   mount(<ConversationsView route={parseConversationsHash(START)} />)
   expect(screen.getByRole('button', { name: 'Discussions' })).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(window.location.hash).toBe('#/conversations/nx-chat-1'))
+})
+
+test('the route left before the answer: the hash is not taken back', async () => {
+  const gate = deferred<Response>()
+  serve(() => gate.promise)
+  const { client } = mount(<ChatMessageLocator msg="nx-chatmsg-12" enabled />)
+  window.location.hash = '#/conversations'
+  await act(async () => gate.resolve(json(200, PLACE)))
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  await act(async () => {})
+  expect(window.location.hash).toBe('#/conversations')
 })
