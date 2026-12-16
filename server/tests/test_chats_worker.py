@@ -6,7 +6,7 @@ import asyncio
 import logging
 
 import pytest
-from chat_worker_support import Harness, answer_on_submit
+from chat_worker_support import Harness, answer_on_submit, until
 from chats_support import chat_settings, db_bytes, forbid_processes, scalar, secret
 from sender_support import VirtualClock, seed_queued
 from worker_support import AID, BODY, START, Sim, assistant_row, inbound, seed_wait, state, user_row
@@ -245,8 +245,9 @@ def test_a_failing_pass_is_logged_by_class_and_the_next_one_runs(
 
     async def scenario(h):
         h.worker.start()
-        while state(client, mid)[0] == "queued":
-            await asyncio.sleep(0.01)
+        # The terminal state, not « no longer queued »: `admitted` comes first, and `join()`
+        # returns at once while the wait of that message is not registered yet (a too early stop).
+        await until(lambda: state(client, mid)[0] == "answered", "the message was never answered")
         await h.worker.join()
 
     run(client, settings, sim, scenario)
