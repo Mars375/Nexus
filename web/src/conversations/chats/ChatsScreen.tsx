@@ -4,6 +4,7 @@ import { explain } from '../conversationsApi'
 import type { ConversationsRoute } from '../route'
 import { conversationHash } from '../route'
 import { ChannelLine } from './ChannelLine'
+import { ChatMessageLocator } from './ChatMessageLocator'
 import { ChatList } from './ChatList'
 import { useChatList } from './chatQueries'
 import type { ChatChannel } from './chatsApi'
@@ -24,26 +25,34 @@ type Props = {
   drafts: ChatDrafts
   /** The mode switch, drawn by the view under its heading. */
   toggle: ReactNode
+  /** The view's search box, shared by both modes. */
+  search: ReactNode
+  /** What was found; takes the place of the list, else null. */
+  results: ReactNode
 }
 
 /** The « Discussions » mode of the Conversations view: the chats on the left, the open one on the right. */
-export function ChatsScreen({ route, hidden, channel, channelFailed, interval, drafts, toggle }: Props) {
+export function ChatsScreen({ route, hidden, channel, channelFailed, interval, drafts, toggle, search, results }: Props) {
   const list = useChatList(!hidden, interval)
   const open = route.chat ?? null
+  // « Née de »: a message to resolve into its discussion takes the right pane too.
+  const locating = route.chatMessage ?? null
+  const right = open ?? locating
   return (
     <div className="orbital flex min-h-0 flex-1 bg-paper font-orbital">
       <section
         aria-label="Liste des discussions"
-        className={clsx('w-full min-h-0 flex-col border-line lg:flex lg:w-96 lg:shrink-0 lg:border-r', open ? 'max-lg:hidden' : 'flex')}
+        className={clsx('w-full min-h-0 flex-col border-line lg:flex lg:w-96 lg:shrink-0 lg:border-r', right ? 'max-lg:hidden' : 'flex')}
       >
         <header className="grid gap-2 px-3 pt-5 pb-3">
           <h1 className="font-orbital-display text-2xl font-semibold uppercase tracking-[0.12em]">Conversations</h1>
           {toggle}
+          {search}
           {!hidden && <ChannelLine channel={channel} failed={channelFailed} withReason={false} />}
           {!hidden && <NewChat channel={channel} failed={channelFailed} />}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pb-4">
-          {hidden ? null : (
+          {hidden ? null : (results ?? (
             <ChatList
               rows={list.data}
               pending={list.isPending && list.fetchStatus !== 'idle'}
@@ -53,15 +62,17 @@ export function ChatsScreen({ route, hidden, channel, channelFailed, interval, d
               onMore={() => void list.fetchNextPage()}
               open={open}
             />
-          )}
+          ))}
         </div>
       </section>
       <section
         aria-label="Fil de la discussion"
-        className={clsx('min-h-0 min-w-0 flex-1 flex-col', open ? 'flex' : 'max-lg:hidden lg:flex')}
+        className={clsx('min-h-0 min-w-0 flex-1 flex-col', right ? 'flex' : 'max-lg:hidden lg:flex')}
       >
-        {open && <a href={conversationHash(null)} className="px-5 pt-3 text-xs text-accent underline lg:hidden">← Discussions</a>}
-        {hidden ? null : open ? (
+        {right && <a href={conversationHash(null)} className="px-5 pt-3 text-xs text-accent underline lg:hidden">← Discussions</a>}
+        {hidden ? null : locating ? (
+          <ChatMessageLocator key={locating} msg={locating} enabled={!hidden} />
+        ) : open ? (
           <ChatThread key={open} chat={open} enabled={!hidden} channel={channel} drafts={drafts} />
         ) : (
           <p className="p-5 text-sm text-muted">Choisis une discussion ou commence-en une avec Helios.</p>

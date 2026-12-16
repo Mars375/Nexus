@@ -65,6 +65,20 @@ export type ChatPlace = {
   measured_at: string
 }
 
+export type ChatHit = {
+  message: string
+  thread: string
+  thread_title: string | null
+  snippet: string
+  at: string
+  author: string
+  direction: string
+  rank: number
+  thread_cursor: string
+  source: string
+  measured_at: string
+}
+
 /** What `GET /api/chats/messages/{ref}` served for a message, in the state it was read. */
 export type Served = { state: string; code: string | null; actions: string[] }
 
@@ -86,6 +100,9 @@ export const chatsApi = {
   list: (before: string | null, signal?: AbortSignal) =>
     request<ChatPage>(`/api/chats${query({ before })}`, { signal }),
   /** Not idempotent: two requests make two empty discussions. */
+  /** Same rules of `q` and same default limit as the sessions search; no filter. */
+  search: (q: string, signal?: AbortSignal) =>
+    request<{ hits: ChatHit[] }>(`/api/chats/search${query({ q })}`, { signal }),
   create: (title?: string) =>
     request<ChatThread>('/api/chats', { method: 'POST', body: JSON.stringify(title ? { agent: 'helios', title } : { agent: 'helios' }) }),
   messages: (ref: string, cursor: { after?: string; before?: string }, signal?: AbortSignal) =>
