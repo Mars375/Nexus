@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { clearToken, markUnlocked, setToken } from '@/auth'
-import { json, mount, refusal, type Call } from '../testSupport'
+import { deferred, json, mount, refusal, type Call } from '../testSupport'
 import { chatMessage, chatMessagePage, chatThreadApi } from './chatTestSupport'
 import { ChatThread } from './ChatThread'
 
@@ -104,7 +104,7 @@ test('while a message waits, every 2 s: the new messages by after=, and the stat
 test('a message that fails with no new message after it shows its new state', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   let failed = false
-  const calls = chatThreadApi({
+  chatThreadApi({
     messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state: 'queued' })])),
     place: () => json(200, { message: 'nx-chatmsg-1', thread: 'nx-chat-1', thread_cursor: 'x', direction: 'out', state: failed ? 'failed' : 'queued', state_code: failed ? 'gateway_down' : null, actions: failed ? ['retry'] : [], source: 'nexus.db', measured_at: '2026-12-16T10:00:00+00:00' }),
   })
@@ -114,9 +114,6 @@ test('a message that fails with no new message after it shows its new state', as
   await act(() => vi.advanceTimersByTimeAsync(2_100))
   expect(await screen.findByText('Non envoyé : passerelle arrêtée')).toBeInTheDocument()
   expect(bodies()).toHaveLength(1)
-  const reading = calls.filter((c) => c.path.startsWith('/api/chats/messages/')).length
-  await act(() => vi.advanceTimersByTimeAsync(31_000))
-  expect(calls.filter((c) => c.path.startsWith('/api/chats/messages/')).length).toBe(reading)
 })
 
 test('a hidden tab does not poll', async () => {
@@ -232,4 +229,74 @@ test('a 404 on older messages is a gone discussion too: emptied at once, not rea
   const before = reads(calls).length
   await act(() => vi.advanceTimersByTimeAsync(65_000))
   expect(reads(calls).length).toBe(before)
+})
+
+test('the last failed message is read again: another client may retry it, and the composer locks again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  let retried = false
+  chatThreadApi({
+    messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state: 'failed', state_code: 'gateway_down' })])),
+    place: (ref) => placeOf(ref, retried ? 'queued' : 'failed'),
+  })
+  mount(thread())
+  await screen.findByText('Non envoyé : passerelle arrêtée')
+  expect(screen.getByRole('textbox', { name: 'Message à Helios' })).toBeEnabled()
+  retried = true
+  await act(() => vi.advanceTimersByTimeAsync(30_100))
+  expect(await screen.findByText('En file')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Message à Helios' })).toBeDisabled()
+})
+
+test('a state read that fails is said, the messages stay, and the next good read clears it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  let failing = true
+  chatThreadApi({
+    messages: (params) => json(200, chatMessagePage(params.get('after') ? [] : [chatMessage(1, { state: 'queued' })])),
+    place: (ref) => (failing ? refusal(500, 'index_error', 'x') : placeOf(ref, 'queued')),
+  })
+  mount(thread())
+  await screen.findByText('corps 1')
+  expect(screen.queryByText(/Fil non à jour/)).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(2_100))
+  expect(await screen.findByText(/Fil non à jour : état du dernier message non relu/)).toBeInTheDocument()
+  expect(screen.getByText('En file')).toBeInTheDocument()
+  failing = false
+  await act(() => vi.advanceTimersByTimeAsync(2_100))
+  await waitFor(() => expect(screen.queryByText(/Fil non à jour/)).toBeNull())
+})
+
+test('scrolling while older messages are on their way is kept when they land', async () => {
+  // jsdom has no layout: each message is 100 px high, the scroller's position is a plain value.
+  Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.tagName === 'LI' ? [...this.parentElement!.children].indexOf(this) * 100 : 0
+    },
+  })
+  try {
+    const held = deferred<Response>()
+    chatThreadApi({
+      messages: (params) => (params.get('before')
+        ? held.promise
+        : json(200, chatMessagePage([chatMessage(3), chatMessage(4)], { more_before: true }))),
+    })
+    mount(thread())
+    await screen.findByText('corps 3')
+    const scroller = screen.getByRole('list', { name: 'Messages' }).parentElement!
+    let top = 0
+    Object.defineProperties(scroller, {
+      scrollTop: { configurable: true, get: () => top, set: (v: number) => { top = v } },
+      scrollHeight: { configurable: true, get: () => 2000 },
+      clientHeight: { configurable: true, get: () => 500 },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Messages précédents' }))
+    top = 400
+    fireEvent.scroll(scroller)
+    await act(async () => { held.resolve(json(200, chatMessagePage([chatMessage(1), chatMessage(2)]))) })
+    await waitFor(() => expect(bodies()).toHaveLength(4))
+    // The reader stays on the same message: their 400 px, plus the 200 px added above.
+    expect(top).toBe(600)
+  } finally {
+    delete (HTMLElement.prototype as unknown as { offsetTop?: number }).offsetTop
+  }
 })

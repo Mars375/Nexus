@@ -29,8 +29,9 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   const thread = useChatThread(chat, true)
   const scroller = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
-  const fromBottom = useRef(0)
-  const seen = useRef({ first: '', last: '' })
+  // Where the reader is, and where the first message sat, as of the last commit or scroll.
+  const top = useRef(0)
+  const seen = useRef({ first: '', last: '', firstTop: 0 })
   const draft = drafts.get(chat)
   const setDraft = useCallback((next: typeof draft) => drafts.set(chat, next), [drafts, chat])
   const updateDraft = useCallback((change: (now: typeof draft) => typeof draft) => drafts.update(chat, change), [drafts, chat])
@@ -39,18 +40,24 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   const latest = latestOutgoing(messages)
   const lock = channel?.state === 'disabled' ? CHANNEL_OFF : (composerLock(latest?.state ?? null)?.text ?? null)
 
-  // Scroll follows real changes only: the end when opened or when the reader was there, never when an older page lands.
+  // Scroll follows real changes only: the end when opened or when the reader was there. An older
+  // page landing above keeps the reader on the same message: what was added above it is added to
+  // where they are now (absolute, so a browser that anchors by itself is not corrected twice).
   useLayoutEffect(() => {
     const el = scroller.current
     const before = seen.current
-    seen.current = { first: messages[0]?.id ?? '', last: messages.at(-1)?.id ?? '' }
+    const items = el ? [...el.querySelectorAll<HTMLElement>('li[data-id]')] : []
+    const offset = (id: string) => items.find((item) => item.dataset.id === id)?.offsetTop ?? 0
+    const first = messages[0]?.id ?? ''
+    seen.current = { first, last: messages.at(-1)?.id ?? '', firstTop: offset(first) }
     if (!el) return
-    if (before.first !== '' && seen.current.first !== before.first && seen.current.last === before.last) {
-      el.scrollTop = el.scrollHeight - fromBottom.current
+    if (before.first !== '' && first !== before.first) {
+      el.scrollTop = top.current + offset(before.first) - before.firstTop
     } else if (seen.current.last !== before.last && (before.last === '' || stuck.current)) {
       el.scrollTop = el.scrollHeight
     }
-  }, [messages])
+    top.current = el.scrollTop
+  })
 
   if (thread.status === 'gone') {
     return (
@@ -72,11 +79,6 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
   }
 
   const meta = thread.thread!
-  const older = () => {
-    const el = scroller.current
-    if (el) fromBottom.current = el.scrollHeight - el.scrollTop
-    void thread.loadOlder()
-  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="grid gap-0.5 border-b border-line px-5 pt-4 pb-3">
@@ -94,18 +96,19 @@ function Open({ chat, channel, drafts }: { chat: string; channel: ChatChannel | 
         onScroll={() => {
           const el = scroller.current
           stuck.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX
+          if (el) top.current = el.scrollTop
         }}
         className="min-h-0 flex-1 overflow-y-auto px-5 py-3"
       >
         {thread.moreBefore && (
-          <Button variant="ghost" className="mb-2 text-xs" disabled={thread.loadingOlder} onClick={older}>
+          <Button variant="ghost" className="mb-2 text-xs" disabled={thread.loadingOlder} onClick={() => void thread.loadOlder()}>
             {thread.loadingOlder ? 'Chargement…' : 'Messages précédents'}
           </Button>
         )}
         {thread.olderError && <p role="status" className="mb-2 text-xs text-attention">Messages précédents non lus : {thread.olderError}</p>}
         {messages.length === 0 && <p className="text-sm text-muted">Aucun message : écris le premier à Helios.</p>}
         <ol aria-label="Messages" className="grid gap-2">
-          {messages.map((m) => <li key={m.id} className="min-w-0"><ChatMessageItem message={m} /></li>)}
+          {messages.map((m) => <li key={m.id} data-id={m.id} className="min-w-0"><ChatMessageItem message={m} /></li>)}
         </ol>
       </div>
       <ChatComposer draft={draft} onText={(text) => setDraft({ ...draft, text })} lock={lock} send={send} />

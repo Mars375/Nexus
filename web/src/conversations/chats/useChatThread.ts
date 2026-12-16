@@ -10,10 +10,10 @@ import { useRef, useState } from 'react'
 import { chatsKey } from './chatQueries'
 import { common } from '../queries'
 import { explain, isGone } from '../conversationsApi'
-import { mergeMessages, MOVING, pollInterval } from './chatThreadModel'
+import { latestOutgoing, mergeMessages, MOVING, pollInterval } from './chatThreadModel'
 import { chatsApi, type ChatMessage, type ChatThread } from './chatsApi'
 
-type ThreadData = { thread: ChatThread; messages: ChatMessage[]; moreBefore: boolean }
+type ThreadData = { thread: ChatThread; messages: ChatMessage[]; moreBefore: boolean; stateError: string | null }
 
 /** A `more_after` page is followed, but a runaway thread never loops here for long. */
 const MAX_PAGES = 5
@@ -29,20 +29,24 @@ export function useChatThread(ref: string, enabled: boolean) {
       const held = client.getQueryData<ThreadData>(key)
       if (!held || held.messages.length === 0) {
         const page = await chatsApi.messages(ref, {}, signal)
-        return { thread: page.thread, messages: page.messages, moreBefore: page.more_before }
+        return { thread: page.thread, messages: page.messages, moreBefore: page.more_before, stateError: null }
       }
       let { thread, messages } = held
       // States first, `after=` second: a message read as answered has its reply by then. Every held
       // outgoing message still moving is re-read, not only the latest one: another tab may add one.
-      for (const moving of messages.filter((m) => m.direction === 'out' && MOVING.has(m.state))) {
+      // The latest one is also re-read when `failed`: another client may retry it (`failed` → `queued`).
+      const last = latestOutgoing(messages)
+      let stateError: string | null = null
+      for (const moving of messages.filter((m) => m.direction === 'out' && (MOVING.has(m.state) || (m === last && m.state === 'failed')))) {
         try {
           const place = await chatsApi.place(moving.id, signal)
           if (place.state !== null) {
             messages = messages.map((m) => (m.id === moving.id ? { ...m, state: place.state!, state_code: place.state_code } : m))
           }
         } catch (error) {
-          // The place is a refinement: a failed read keeps the message as it was and the next pass tries again.
+          // A failed state read keeps the message as it was, says so, and the next pass tries again.
           if (signal.aborted) throw error
+          stateError = `état du dernier message non relu (${explain(error)})`
         }
       }
       for (let i = 0; i < MAX_PAGES; i++) {
@@ -51,7 +55,7 @@ export function useChatThread(ref: string, enabled: boolean) {
         thread = page.thread
         if (!page.more_after || page.messages.length === 0) break
       }
-      return { thread, messages, moreBefore: held.moreBefore }
+      return { thread, messages, moreBefore: held.moreBefore, stateError }
     },
     // A discussion that is gone is not read again.
     refetchInterval: (q) => (q.state.data && !goneOlder && !isGone(q.state.error) ? pollInterval(q.state.data.messages) : false),
@@ -91,7 +95,7 @@ export function useChatThread(ref: string, enabled: boolean) {
     moreBefore: older ? older.more : (data?.moreBefore ?? false),
     // Gone wins over the bodies still held: they are no longer shown.
     status: goneOlder || isGone(query.error) ? 'gone' : data ? 'ready' : query.isError ? 'error' : 'loading',
-    stale: query.isError && data ? explain(query.error) : null,
+    stale: query.isError && data ? explain(query.error) : (data?.stateError ?? null),
     error: query.isError && !data ? explain(query.error) : null,
     reload: () => void query.refetch(),
     refresh: () => void client.invalidateQueries({ queryKey: key }),
