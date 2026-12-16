@@ -7,6 +7,8 @@ import { ChannelLine } from './ChannelLine'
 import { ChatList } from './ChatList'
 import { useChatList } from './chatQueries'
 import type { ChatChannel } from './chatsApi'
+import { ChatThread } from './ChatThread'
+import type { ChatDrafts } from './chatDrafts'
 import { NewChat } from './NewChat'
 
 type Props = {
@@ -18,12 +20,14 @@ type Props = {
   channelFailed: boolean
   /** The list's refresh period (the server's pass period, bounded). */
   interval: number
+  /** Held by the view: what was typed survives a mode switch and a lock. */
+  drafts: ChatDrafts
   /** The mode switch, drawn by the view under its heading. */
   toggle: ReactNode
 }
 
 /** The « Discussions » mode of the Conversations view: the chats on the left, the open one on the right. */
-export function ChatsScreen({ route, hidden, channel, channelFailed, interval, toggle }: Props) {
+export function ChatsScreen({ route, hidden, channel, channelFailed, interval, drafts, toggle }: Props) {
   const list = useChatList(!hidden, interval)
   const open = route.chat ?? null
   return (
@@ -58,7 +62,7 @@ export function ChatsScreen({ route, hidden, channel, channelFailed, interval, t
       >
         {open && <a href={conversationHash(null)} className="px-5 pt-3 text-xs text-accent underline lg:hidden">← Discussions</a>}
         {hidden ? null : open ? (
-          <p className="p-5 text-sm text-muted">Le fil de la discussion arrive avec la prochaine étape.</p>
+          <ChatThread key={open} chat={open} enabled={!hidden} channel={channel} drafts={drafts} />
         ) : (
           <p className="p-5 text-sm text-muted">Choisis une discussion ou commence-en une avec Helios.</p>
         )}

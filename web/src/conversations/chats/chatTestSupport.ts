@@ -1,6 +1,6 @@
 // Builders of the native chat tests: invented data shaped like `chats/schemas.py`.
-import { AT, NOW_ISO } from '../testSupport'
-import type { ChatChannel, ChatThread } from './chatsApi'
+import { AT, json, NOW_ISO, serve, type Call } from '../testSupport'
+import type { ChatChannel, ChatMessage, ChatMessagePage, ChatThread } from './chatsApi'
 
 export const chat = (n: number, over: Partial<ChatThread> = {}): ChatThread => ({
   id: `nx-chat-${n}`, channel: 'hermes-gateway', agent: 'helios', title: `Discussion ${n}`, created_by: 'loic',
@@ -11,3 +11,37 @@ export const chatChannel = (over: Partial<ChatChannel> = {}): ChatChannel => ({
   channel: 'hermes-gateway', agents: ['helios'], enabled: true, state: 'ok', code: null, last_check_at: NOW_ISO(),
   source: 'hermes-gateway', measured_at: NOW_ISO(), ...over,
 })
+
+export const CHAT_AT = '2026-12-16T10:00:00+00:00'
+
+/** A message of the thread `nx-chat-1`; outgoing odd ids are Loïc's, incoming even ones Helios's. */
+export const chatMessage = (n: number, over: Partial<ChatMessage> = {}): ChatMessage => {
+  const out = n % 2 === 1
+  return {
+    id: `nx-chatmsg-${n}`, thread: 'nx-chat-1', direction: out ? 'out' : 'in', author: out ? 'loic' : 'helios',
+    at: CHAT_AT, body: `corps ${n}`, redacted: false, truncated: false, state: out ? 'answered' : 'received',
+    state_code: null, in_reply_to: out ? null : `nx-chatmsg-${n - 1}`, cursor: `m1.${CHAT_AT}.${n}`,
+    source: 'nexus.db', measured_at: CHAT_AT, ...over,
+  }
+}
+
+export const chatMessagePage = (messages: ChatMessage[], over: Partial<ChatMessagePage> = {}): ChatMessagePage => ({
+  thread: chat(1, { message_count: messages.length }), messages, more_before: false, more_after: false, ...over,
+})
+
+type ThreadApi = {
+  /** The messages route: `after` / `before` are the query's cursors. */
+  messages?: (params: URLSearchParams) => Response | Promise<Response>
+  place?: (ref: string) => Response | Promise<Response>
+  send?: (body: unknown, call: Call) => Response | Promise<Response>
+}
+
+/** `fetch` routed for one open thread (`nx-chat-1`): the page, the place of a message, the send. */
+export function chatThreadApi({ messages = () => json(200, chatMessagePage([])), place, send }: ThreadApi = {}) {
+  return serve((path, params, call) => {
+    if (path === '/api/chats/nx-chat-1/messages' && call.method === 'GET') return messages(params)
+    if (path === '/api/chats/nx-chat-1/messages' && call.method === 'POST') return send ? send(call.body, call) : json(202, chatMessage(1, { state: 'queued' }))
+    if (path.startsWith('/api/chats/messages/')) return place ? place(path.split('/').at(-1)!) : json(404, {})
+    return json(404, {})
+  })
+}

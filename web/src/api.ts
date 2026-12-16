@@ -124,11 +124,17 @@ export type HistoryEntry = {
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** The `detail` object the server sent, when it has a `code` (a few refusals carry data, e.g. a masked text). */
+  readonly detail: Record<string, unknown> | null
+  /** Seconds of `Retry-After` (a whole number only), or null. */
+  readonly retryAfter: number | null
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, detail: Record<string, unknown> | null = null, retryAfter: number | null = null) {
     super(message)
     this.status = status
     this.code = code
+    this.detail = detail
+    this.retryAfter = retryAfter
   }
 }
 
@@ -159,12 +165,14 @@ export async function request<T>(
   if (res.ok) return res.status === 204 ? (undefined as T) : res.json()
   let code = `http_${res.status}`
   let message = `Le serveur a répondu ${res.status}.`
+  let extra: Record<string, unknown> | null = null
   try {
     const body = await res.json()
     const detail = body?.detail
     if (detail?.code) {
       code = detail.code
       message = detail.message
+      extra = detail
     } else if (Array.isArray(detail)) {
       code = 'invalid'
       message = detail.map((d: { msg?: string }) => d.msg).join(' ; ')
@@ -178,7 +186,8 @@ export async function request<T>(
     if (TOKEN_REFUSED.includes(code)) clearToken()
     markLocked(code)
   }
-  throw new ApiError(res.status, code, message)
+  const wait = res.headers.get('Retry-After')
+  throw new ApiError(res.status, code, message, extra, wait !== null && /^\d{1,9}$/.test(wait) ? Number(wait) : null)
 }
 
 /** TanStack's default (3 tries), except after a 401: retrying a refused token only repeats the refusal. */

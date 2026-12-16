@@ -5,6 +5,7 @@ import { useAuth } from '@/auth'
 import { Button, toolbarControlClass } from '@/ui'
 import { ChatsScreen } from './chats/ChatsScreen'
 import { ModeToggle, type Mode } from './chats/ModeToggle'
+import { useChatDrafts } from './chats/chatDrafts'
 import { useChatChannel } from './chats/chatQueries'
 import { ConversationList } from './ConversationList'
 import { SearchForm, SearchResults } from './ConversationSearch'
@@ -31,6 +32,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const sources = useSources(!locked)
   const interval = pollMs(sources.data)
   const channel = useChatChannel(!locked)
+  const drafts = useChatDrafts()
   // « Discussions » (native chat) or « Sessions lues » (the lot 1 index); a chat route forces the first.
   const [picked, setPicked] = useState<Mode>(route.chat ? 'chats' : 'sessions')
   // Each route kind that appears sets the pick, so leaving it for #/conversations keeps its mode.
@@ -90,7 +92,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
           : `Aucune conversation dans les ${page?.window_days ?? 31} derniers jours.`
 
   if (mode === 'chats') {
-    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} toggle={toggle} />
+    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} drafts={drafts} toggle={toggle} />
   }
 
   return (
