@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { conversationHash, isConversationsHash, messageHash, parseConversationsHash } from './route'
+import { chatHash, conversationHash, isConversationsHash, messageHash, parseConversationsHash } from './route'
 
 const CURSOR = 'm1.2026-11-27T10:00:00.123456+00:00.344'
 
@@ -61,6 +61,24 @@ test('a malformed message route is ignored', () => {
     '#/conversations/nx-msg-12?depuis=x', '#/conversations/NX-MSG-1', '#/conversations/nx-msg-1/x']) {
     const route = parseConversationsHash(hash)
     expect(route.message).toBeUndefined()
+    expect(route.conversation).toBeNull()
+  }
+})
+
+test('a native chat route: #/conversations/nx-chat-N, round-trips, and is part of the view', () => {
+  expect(parseConversationsHash('#/conversations/nx-chat-3')).toEqual({
+    conversation: null, anchor: null, lost: false, chat: 'nx-chat-3',
+  })
+  expect(chatHash('nx-chat-3')).toBe('#/conversations/nx-chat-3')
+  expect(parseConversationsHash(chatHash('nx-chat-3')).chat).toBe('nx-chat-3')
+  expect(isConversationsHash(chatHash('nx-chat-3'))).toBe(true)
+})
+
+test('a malformed chat route is ignored', () => {
+  for (const hash of ['#/conversations/nx-chat-', '#/conversations/nx-chat-x', '#/conversations/nx-chat-1234567890123',
+    '#/conversations/nx-chat-3?depuis=x', '#/conversations/NX-CHAT-1', '#/conversations/nx-chat-1/x', '#/conversations/nx-chatmsg-1']) {
+    const route = parseConversationsHash(hash)
+    expect(route.chat).toBeUndefined()
     expect(route.conversation).toBeNull()
   }
 })

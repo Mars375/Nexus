@@ -52,14 +52,15 @@ export const refusal = (status: number, code: string, text: string) => json(stat
 export type Call = { path: string; params: URLSearchParams; method: string; body: unknown }
 
 /** `fetch` routed by `handle`; every call is recorded (path and query). */
-export function serve(handle: (path: string, params: URLSearchParams) => Response | Promise<Response>) {
+export function serve(handle: (path: string, params: URLSearchParams, call: Call) => Response | Promise<Response>) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://nexus.test')
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
-    calls.push({ path: url.pathname, params: url.searchParams, method: init?.method ?? 'GET', body })
+    const call: Call = { path: url.pathname, params: url.searchParams, method: init?.method ?? 'GET', body }
+    calls.push(call)
     if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError')
-    return handle(url.pathname, url.searchParams)
+    return handle(url.pathname, url.searchParams, call)
   }))
   return calls
 }
