@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Button } from '@/ui'
 import { explain } from '../conversationsApi'
 import { chatHash } from '../route'
@@ -13,13 +13,19 @@ export function NewChat({ channel }: { channel: ChatChannel | undefined }) {
   const why = useId()
   // One request per click run: `isPending` lags a render behind a second click of the same tick.
   const busy = useRef(false)
+  // A creation that lands after the screen was left (mode switch, lock) must not move the URL.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   async function start() {
     if (busy.current) return
     busy.current = true
     try {
       const made = await create.mutateAsync()
-      window.location.hash = chatHash(made.id)
+      if (mounted.current) window.location.hash = chatHash(made.id)
     } catch {
       // Shown below from the mutation's error.
     } finally {

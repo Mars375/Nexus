@@ -221,3 +221,45 @@ test('locked: no chat title in the DOM and no chat request; unlocked, they are r
   act(() => markUnlocked())
   await waitFor(() => expect(chatRows()).toHaveLength(2))
 })
+
+test('« Discussions » from an open session leaves the session route and shows the chats', async () => {
+  api()
+  mount(view('#/conversations/nx-conv-1'))
+  window.location.hash = '#/conversations/nx-conv-1'
+  fireEvent.click(await screen.findByRole('button', { name: 'Discussions' }))
+  expect(window.location.hash).toBe('#/conversations')
+})
+
+test('a direct load on a chat keeps « Discussions » once the route goes back to #/conversations', async () => {
+  api()
+  const { rerenderWith } = mount(view('#/conversations/nx-chat-1'))
+  await waitFor(() => expect(chatRows()).toHaveLength(2))
+  rerenderWith(view('#/conversations'))
+  expect(toggle('Discussions')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('list', { name: 'Discussions' })).toBeInTheDocument()
+})
+
+test('« Sessions lues » stays picked when the route leaves an open session', async () => {
+  api()
+  const { rerenderWith } = mount(view())
+  fireEvent.click(await screen.findByRole('button', { name: 'Discussions' }))
+  await waitFor(() => expect(chatRows()).toHaveLength(2))
+  rerenderWith(view('#/conversations/nx-conv-1'))
+  rerenderWith(view('#/conversations'))
+  expect(toggle('Sessions lues')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('a creation that lands after the screen was left does not move the URL', async () => {
+  const held = deferred<Response>()
+  api({ create: () => held.promise })
+  const { rerenderWith } = mount(view('#/conversations/nx-chat-1'))
+  await waitFor(() => expect(newChat()).toBeEnabled())
+  fireEvent.click(newChat())
+  await waitFor(() => expect(newChat()).toBeDisabled())
+  fireEvent.click(toggle('Sessions lues'))
+  rerenderWith(view('#/conversations'))
+  expect(screen.queryByRole('button', { name: 'Nouvelle discussion avec Helios' })).toBeNull()
+  held.resolve(json(201, chat(9)))
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+  expect(window.location.hash).toBe('#/conversations')
+})

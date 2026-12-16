@@ -32,17 +32,19 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const interval = pollMs(sources.data)
   const channel = useChatChannel(!locked)
   // « Discussions » (native chat) or « Sessions lues » (the lot 1 index); a chat route forces the first.
-  const [picked, setPicked] = useState<Mode>('sessions')
-  const [seenChat, setSeenChat] = useState(route.chat)
-  if (route.chat !== seenChat) {
-    setSeenChat(route.chat)
-    if (route.chat) setPicked('chats')
+  const [picked, setPicked] = useState<Mode>(route.chat ? 'chats' : 'sessions')
+  // Each route kind that appears sets the pick, so leaving it for #/conversations keeps its mode.
+  const routeKind = route.chat ? 'chats' : route.conversation || route.message ? 'sessions' : null
+  const [seenKind, setSeenKind] = useState(routeKind)
+  if (routeKind !== seenKind) {
+    setSeenKind(routeKind)
+    if (routeKind) setPicked(routeKind)
   }
-  // A session route (a found message, « Née de ») shows the sessions whatever was picked.
-  const mode: Mode = route.chat ? 'chats' : route.conversation || route.message ? 'sessions' : picked
+  const mode: Mode = routeKind ?? picked
   const choose = (next: Mode) => {
     setPicked(next)
-    if (next === 'sessions' && route.chat) window.location.hash = conversationHash(null)
+    // Leave a route of the other kind: it would keep forcing its own mode.
+    if (routeKind && routeKind !== next) window.location.hash = conversationHash(null)
   }
   const toggle = <ModeToggle mode={mode} onChange={choose} />
   const list = useConversationList(filters, !locked && mode === 'sessions', interval)
