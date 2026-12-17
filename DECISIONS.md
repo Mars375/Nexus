@@ -577,3 +577,12 @@ Loïc qui a choisi ; il peut l'infirmer. Ce choix amende celui de Loïc du 2026-
 - **Raison :** c'est de la vérité (pas un cache), donc hors des purges ; la passerelle ne demande aucun secret durable à Nexus ; chaque pouvoir ajouté (envoyer, arrêter, lire Telegram) est borné, testé d'abord et réversible par un réglage.
 - **Conséquences :** nouvelle table de vérité à sauvegarder ; un tour perdu a des gestes de Loïc (Arrêter, Clore, Abandonner) ; les approbations de Hermes ne sont pas relayées dans ce lot (ADR-019 s'appliquera) ; la lecture Telegram porte les dettes P2, P3 et P6 du lot 1 comme travail testé.
 - **Statut :** accepté.
+
+### Addendum (2026-12-17) — ADR-027 : la vue du chat (PR 5)
+
+Choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024), dans la PR 5c-ii (#255) ; Loïc peut les renverser :
+
+- Une seule boîte de recherche sert les deux modes (« Discussions » et « Sessions lues ») ; ses résultats prennent la place de la liste du mode affiché, en deux groupes, « Discussions » puis « Sessions lues » (spec §9).
+- Un résultat de discussion ouvre la discussion, sans défiler jusqu'au message trouvé : le fil garde sa propre pagination.
+- « Née de » d'une tâche née d'un message du chat (`nx-chatmsg-<n>`) est toujours un lien : la vue retrouve la discussion, ou dit qu'elle a été supprimée et garde la référence seule.
+- « Créer une tâche » est offert sur chaque message du chat, de Loïc comme de Helios, quel que soit son état.

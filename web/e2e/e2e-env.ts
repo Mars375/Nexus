@@ -95,6 +95,21 @@ export function codexFixture(): { bin: string; repo: string } {
   return { bin, repo }
 }
 
+/** The port of the fake Hermes gateway (e2e/fake_hermes_gateway.py), on 127.0.0.1 only. */
+export const GATEWAY_PORT = 8797
+
+/**
+ * The fake `hermes` of the chat e2e: e2e/fake_hermes_gateway.py serves a `hermes-gateway-v1`
+ * WebSocket on GATEWAY_PORT and writes, in `folder` (inside the throwaway data dir), the fake
+ * `hermes gateway attach --json` of the server tests (`server/tests/gateway_support.py`), whose
+ * launcher is `bin`. The test server gets `bin` as NEXUS_HERMES_BIN, never an inherited value.
+ */
+export function hermesFixture(): { folder: string; bin: string; script: string } {
+  const folder = join(dataDirPath(), 'hermes-e2e')
+  const bin = join(folder, process.platform === 'win32' ? 'fake-gateway-cli.cmd' : 'fake-gateway-cli')
+  return { folder, bin, script: resolve('e2e/fake_hermes_gateway.py') }
+}
+
 /**
  * Un faux `claude` (e2e/fake-claude.mjs) dans la base jetable : le serveur de test le déclare
  * (NEXUS_CLAUDE_BIN) et travaille dans le même dépôt jetable que le faux Codex. Idempotent.

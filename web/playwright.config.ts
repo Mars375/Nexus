@@ -1,8 +1,9 @@
 import { defineConfig } from '@playwright/test'
 import { conversationsFixture } from './e2e/conversations-fixture'
-import { API_PORT, WEB_PORT, childTempPath, claudeFixture, codexFixture, dataDirPath, storageStatePath } from './e2e/e2e-env'
+import { API_PORT, GATEWAY_PORT, WEB_PORT, childTempPath, claudeFixture, codexFixture, dataDirPath, hermesFixture, storageStatePath } from './e2e/e2e-env'
 
 const dataDir = dataDirPath()
+const hermes = hermesFixture()
 const codex = codexFixture()
 const claude = claudeFixture()
 const childTemp = childTempPath()
@@ -41,8 +42,17 @@ export default defineConfig({
     { name: 'conversations', testMatch: /conversations.spec.ts/, dependencies: ['work'] },
     // conversations-task.spec creates tasks from the same invented sessions (PR 7); it only reads them.
     { name: 'conversations-task', testMatch: /conversations-task\.spec\.ts/, dependencies: ['work'] },
+    // chats.spec talks to Helios through the fake gateway (e2e/fake_hermes_gateway.py); it makes its own discussions and tasks.
+    { name: 'chats', testMatch: /chats\.spec\.ts/, dependencies: ['work'] },
   ],
   webServer: [
+    {
+      // The fake Hermes gateway first: when its port answers, the fake `hermes` it writes exists.
+      command: `uv run --directory ../server python "${hermes.script}" "${hermes.folder}" ${GATEWAY_PORT}`,
+      port: GATEWAY_PORT,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
     {
       command: 'uv run --directory ../server nexus',
       // Un faux Codex et un dépôt jetable : « Confier à » marche de bout en bout sans modèle.
@@ -57,6 +67,11 @@ export default defineConfig({
         NEXUS_CONV_CLAUDE_ROOT: conversations.claudeRoot,
         NEXUS_CONV_CODEX_ROOT: conversations.codexRoot,
         NEXUS_CONV_POLL_SECONDS: '10',
+        // The native chat on, through the fake `hermes` only: set here, never inherited, so a
+        // local run cannot reach Loïc's Hermes (its binary or another profile).
+        NEXUS_CHAT_HERMES_GATEWAY: '1',
+        NEXUS_HERMES_BIN: hermes.bin,
+        NEXUS_HERMES_PROFILE: 'default',
         // Outside Windows, Nexus registers `codex` only with this setting (process stop not guaranteed,
         // spec #186 §4.3): Linux CI sets it for the fake Codex; on Windows it stays unset (job object).
         ...(process.platform === 'win32' ? {} : { NEXUS_RUN_WEAK_CONTAINMENT: '1' }),
