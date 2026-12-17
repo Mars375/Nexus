@@ -586,4 +586,3 @@ Choisi par l'agent sous la délégation totale de Loïc du 2026-11-25 (ADR-024),
 - Un résultat de discussion ouvre la discussion, sans défiler jusqu'au message trouvé : le fil garde sa propre pagination.
 - « Née de » d'une tâche née d'un message du chat (`nx-chatmsg-<n>`) est toujours un lien : la vue retrouve la discussion, ou dit qu'elle a été supprimée et garde la référence seule.
 - « Créer une tâche » est offert sur chaque message du chat, de Loïc comme de Helios, quel que soit son état.
-- Le test de bout en bout (PR 5c-ii-b) tourne sur une fausse passerelle (`web/e2e/fake_hermes_gateway.py`, qui reprend les faux des tests du serveur) ; `NEXUS_HERMES_BIN` y est toujours fixé au faux, jamais hérité, pour qu'un essai local n'atteigne jamais le vrai Hermes.
