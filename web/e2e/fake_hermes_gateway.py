@@ -98,12 +98,24 @@ class Gateway(FakeGateway):
     def _select(self, _connection, offered):
         return PROTOCOL if PROTOCOL in offered and self.ticket in offered else None
 
+    def _process(self, connection, request):
+        """Refuse a handshake that does not offer the protocol and the ticket: the gateway
+        itself closes the door, not only the client of Nexus."""
+        offered = {
+            item.strip()
+            for value in request.headers.get_all("Sec-WebSocket-Protocol")
+            for item in value.split(",")
+        }
+        if PROTOCOL not in offered or self.ticket not in offered:
+            return connection.respond(403, "refused\n")
+        return super()._process(connection, request)
+
 
 async def main(folder: Path, port: int) -> None:
     value = ticket()
+    # Written before the port is bound: when Playwright sees the port, the fake CLI exists.
+    make_fake_gateway(folder, ready(value, url=f"ws://127.0.0.1:{port}/api/ws"))
     async with Gateway(Helios().respond, port, value):
-        # Written once the port is bound: when Playwright sees the port, the fake CLI exists.
-        make_fake_gateway(folder, ready(value, url=f"ws://127.0.0.1:{port}/api/ws"))
         await asyncio.Future()
 
 
