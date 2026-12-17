@@ -3,13 +3,13 @@ import type { Priority } from '@/api'
 import { formatDateTime } from '@/format'
 import { Button, Dialog, Field, inputClass } from '@/ui'
 import { PRIORITY_LABEL } from '@/tasks/vocabulary'
-import type { Message, MessageTaskDraft } from './conversationsApi'
+import type { MessageTaskDraft, TaskSource } from './conversationsApi'
 import { Highlighted } from './Highlighted'
 import { EMPTY_FORM, type MessageTaskForm } from './messageDrafts'
 import { authorLabel } from './vocabulary'
 
 type Props = {
-  message: Message | null
+  message: TaskSource | null
   draft: MessageTaskForm | undefined
   onDraft: (msg: string, form: MessageTaskForm | null) => void
   onClose: () => void

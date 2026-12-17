@@ -14,13 +14,19 @@ export type ConversationsRoute = {
   message?: string
   /** `#/conversations/nx-chat-N`: a native discussion (lot 2); set only on that route. */
   chat?: string
+  /** `#/conversations/nx-chatmsg-N` (« Née de »): a native message whose discussion to find. */
+  chatMessage?: string
 }
 
 const BASE = '#/conversations'
 const REF = /^nx-conv-\d{1,12}$/
 const MSG = /^nx-msg-\d{1,12}$/
 const CHAT = /^nx-chat-\d{1,12}$/
+const CHAT_MSG = /^nx-chatmsg-[1-9]\d{0,11}$/
 const CURSOR = /^m1\.[0-9TZ:+.-]{20,40}\.\d{1,12}$/
+
+/** The stable reference of a native message, as the server writes it (`refs._CHAT_MESSAGE`). */
+export const isChatMessageRef = (ref: string): boolean => CHAT_MSG.test(ref)
 
 export const isConversationsHash = (hash: string): boolean =>
   hash === BASE || hash.startsWith(`${BASE}/`) || hash.startsWith(`${BASE}?`)
@@ -30,6 +36,7 @@ export function parseConversationsHash(hash: string): ConversationsRoute {
   const cut = rest.indexOf('?')
   const ref = cut < 0 ? rest : rest.slice(0, cut)
   if (cut < 0 && CHAT.test(ref)) return { conversation: null, anchor: null, lost: false, chat: ref }
+  if (cut < 0 && isChatMessageRef(ref)) return { conversation: null, anchor: null, lost: false, chatMessage: ref }
   if (cut < 0 && MSG.test(ref)) return { conversation: null, anchor: null, lost: false, message: ref }
   const conversation = REF.test(ref) ? ref : null
   if (conversation === null || cut < 0) return { conversation, anchor: null, lost: false }

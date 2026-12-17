@@ -1,6 +1,7 @@
 // Read API of the conversation index (ADR-025, spec §8): human only, every answer `no-store`.
 
 import { ApiError, request, type Priority, type Task } from '@/api'
+import { isChatMessageRef } from './route'
 
 export type Conversation = {
   id: string
@@ -70,6 +71,9 @@ export type MessagePlace = {
   measured_at: string
 }
 
+/** What the task dialog shows of the message, indexed or native; `external_ref` is its stable reference. */
+export type TaskSource = Pick<Message, 'id' | 'author' | 'at' | 'body' | 'external_ref'>
+
 /** The four fields of a task born from a message; nothing of the message is sent (C12). */
 export type MessageTaskDraft = {
   title: string
@@ -122,7 +126,7 @@ export const conversationsApi = {
   locate: (msg: string, signal?: AbortSignal) =>
     request<MessagePlace>(`/api/conversations/messages/${encodeURIComponent(msg)}`, { signal }),
   createTask: (msg: string, draft: MessageTaskDraft) =>
-    request<Task>(`/api/conversations/messages/${encodeURIComponent(msg)}/tasks`, {
+    request<Task>(`/api/${isChatMessageRef(msg) ? 'chats' : 'conversations'}/messages/${encodeURIComponent(msg)}/tasks`, {
       method: 'POST',
       body: JSON.stringify(draft),
     }),

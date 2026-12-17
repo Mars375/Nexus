@@ -1,6 +1,6 @@
 // Builders of the native chat tests: invented data shaped like `chats/schemas.py`.
 import { AT, json, NOW_ISO, serve, type Call } from '../testSupport'
-import type { ChatChannel, ChatMessage, ChatMessagePage, ChatThread } from './chatsApi'
+import type { ChatChannel, ChatHit, ChatMessage, ChatMessagePage, ChatThread } from './chatsApi'
 
 export const chat = (n: number, over: Partial<ChatThread> = {}): ChatThread => ({
   id: `nx-chat-${n}`, channel: 'hermes-gateway', agent: 'helios', title: `Discussion ${n}`, created_by: 'loic',
@@ -57,3 +57,9 @@ export function chatThreadApi({ messages = () => json(200, chatMessagePage([])),
     return json(404, {})
   })
 }
+
+export const chatHit = (n: number, over: Partial<ChatHit> = {}): ChatHit => ({
+  message: `nx-chatmsg-${n}`, thread: 'nx-chat-1', thread_title: 'Discussion 1', snippet: 'avant \x02cible\x03 après',
+  at: CHAT_AT, author: 'loic', direction: 'out', rank: -1, thread_cursor: `m1.${CHAT_AT}.${n - 1}`,
+  source: 'nexus.db', measured_at: CHAT_AT, ...over,
+})

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { clearToken, markUnlocked, setToken } from '@/auth'
 import { deferred, json, mount, refusal, type Call } from '../testSupport'
 import { chatMessage, chatMessagePage, chatPlace, chatThreadApi } from './chatTestSupport'
-import { chatsKey } from './chatQueries'
+import { chatSearchKey, chatsKey } from './chatQueries'
 import { ChatThread } from './ChatThread'
 
 const TOKEN = ['nxt', 'A'.repeat(43)].join('_')
@@ -182,4 +182,12 @@ test('a gesture that starts with the dialog already open turns its confirmation 
   expect(removals(calls)).toHaveLength(0)
   await act(async () => { held.resolve(refusal(409, 'turn_not_lost', 'x')) })
   await waitFor(() => expect(confirmIn(dialog)).toBeEnabled())
+})
+
+test('deleted: no excerpt of a search stays in the cache', async () => {
+  withState('answered', { remove: () => new Response(null, { status: 204 }) })
+  const { client } = mount(thread)
+  client.setQueryData(chatSearchKey('corps'), { hits: [{ snippet: 'corps 1' }] })
+  fireEvent.click(confirmIn(await open()))
+  await waitFor(() => expect(client.getQueryData(chatSearchKey('corps'))).toBeUndefined())
 })

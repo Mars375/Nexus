@@ -6,11 +6,13 @@ import { Button, toolbarControlClass } from '@/ui'
 import { ChatsScreen } from './chats/ChatsScreen'
 import { ModeToggle, type Mode } from './chats/ModeToggle'
 import { useChatDrafts } from './chats/chatDrafts'
-import { useChatChannel } from './chats/chatQueries'
+import { chatSearchKey, useChatChannel, useChatSearch } from './chats/chatQueries'
+import { SearchGroups } from './chats/ChatSearchResults'
 import { ConversationList } from './ConversationList'
-import { SearchForm, SearchResults } from './ConversationSearch'
+import { SearchForm } from './ConversationSearch'
 import { ConversationThread } from './ConversationThread'
 import { explain } from './conversationsApi'
+import { useMessageDrafts } from './messageDrafts'
 import { MessageLocator } from './MessageLocator'
 import { conversationsKey, pollMs, searchKey, useConversationList, useSearch, useSources, type ListFilters } from './queries'
 import { conversationHash, type ConversationsRoute } from './route'
@@ -33,10 +35,11 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const interval = pollMs(sources.data)
   const channel = useChatChannel(!locked)
   const drafts = useChatDrafts()
+  const chatTasks = useMessageDrafts(!hidden)
   // « Discussions » (native chat) or « Sessions lues » (the lot 1 index); a chat route forces the first.
-  const [picked, setPicked] = useState<Mode>(route.chat ? 'chats' : 'sessions')
+  const [picked, setPicked] = useState<Mode>(route.chat || route.chatMessage ? 'chats' : 'sessions')
   // Each route kind that appears sets the pick, so leaving it for #/conversations keeps its mode.
-  const routeKind = route.chat ? 'chats' : route.conversation || route.message ? 'sessions' : null
+  const routeKind = route.chat || route.chatMessage ? 'chats' : route.conversation || route.message ? 'sessions' : null
   const [seenKind, setSeenKind] = useState(routeKind)
   if (routeKind !== seenKind) {
     setSeenKind(routeKind)
@@ -51,6 +54,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
   const toggle = <ModeToggle mode={mode} onChange={choose} />
   const list = useConversationList(filters, !locked && mode === 'sessions', interval)
   const search = useSearch(submitted === null ? null : { q: submitted, source: filters.source }, !locked)
+  const chatSearch = useChatSearch(submitted, !locked)
 
   // Locked or token forgotten: every conversation query goes, results included, and the filters with
   // the projects they were picked from; the typed text stays.
@@ -91,8 +95,32 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
           ? 'Aucune conversation pour ces filtres.'
           : `Aucune conversation dans les ${page?.window_days ?? 31} derniers jours.`
 
+  // One search box for both modes: its results take the place of either list, the open thread stays.
+  const searchForm = (
+    <SearchForm
+      text={text}
+      onText={setText}
+      onSubmit={(q) => {
+        // Every submission asks the server again: a query run earlier (A, then B, then A)
+        // would otherwise come back from the cache, never refreshed (staleTime: Infinity).
+        if (submitted === q) {
+          void search.refetch()
+          void chatSearch.refetch()
+        } else {
+          client.removeQueries({ queryKey: searchKey(q, filters.source), exact: true })
+          client.removeQueries({ queryKey: chatSearchKey(q), exact: true })
+          setSubmitted(q)
+        }
+      }}
+      onClear={submitted ? () => { setSubmitted(null); setText('') } : null}
+      windowDays={page?.window_days ?? null}
+      workspaceFiltered={filters.workspace !== ''}
+    />
+  )
+  const results = submitted ? <SearchGroups chats={chatSearch} sessions={search} source={filters.source} /> : null
+
   if (mode === 'chats') {
-    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} drafts={drafts} toggle={toggle} />
+    return <ChatsScreen route={route} hidden={hidden} channel={channel.data} channelFailed={channel.isError} interval={interval} drafts={drafts} tasks={chatTasks} toggle={toggle} search={searchForm} results={results} />
   }
 
   return (
@@ -104,23 +132,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
         <header className="grid gap-2 px-3 pt-5 pb-3">
           <h1 className="font-orbital-display text-2xl font-semibold uppercase tracking-[0.12em]">Conversations</h1>
           {toggle}
-          <SearchForm
-            text={text}
-            onText={setText}
-            onSubmit={(q) => {
-              // Every submission asks the server again: a query run earlier (A, then B, then A)
-              // would otherwise come back from the cache, never refreshed (staleTime: Infinity).
-              if (submitted === q) {
-                void search.refetch()
-              } else {
-                client.removeQueries({ queryKey: searchKey(q, filters.source), exact: true })
-                setSubmitted(q)
-              }
-            }}
-            onClear={submitted ? () => { setSubmitted(null); setText('') } : null}
-            windowDays={page?.window_days ?? null}
-            workspaceFiltered={filters.workspace !== ''}
-          />
+          {searchForm}
           {!hidden && page && <SourcesPanel page={page} stale={sources.isError} channel={channel.data} channelFailed={channel.isError} />}
           {!hidden && sources.isError && !page && (
             <p className="text-2xs text-danger">Impossible de lire l'état des sources : {explain(sources.error)}</p>
@@ -160,15 +172,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto pb-4">
-          {hidden ? null : submitted ? (
-            <SearchResults
-              hits={search.data?.hits}
-              pending={search.isFetching}
-              failed={search.isError ? explain(search.error) : null}
-              at={search.dataUpdatedAt}
-              onRetry={() => void search.refetch()}
-            />
-          ) : (
+          {hidden ? null : (results ?? (
             <ConversationList
               rows={list.data}
               pending={list.isPending && list.fetchStatus !== 'idle'}
@@ -180,7 +184,7 @@ export function ConversationsView({ route }: { route: ConversationsRoute }) {
               empty={empty}
               onWorkspace={(w) => setFilter('workspace', w)}
             />
-          )}
+          ))}
         </div>
       </section>
       <section

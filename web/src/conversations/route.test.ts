@@ -82,3 +82,9 @@ test('a malformed chat route is ignored', () => {
     expect(route.conversation).toBeNull()
   }
 })
+
+test('a chat message route: its own field; a malformed reference is ignored', () => {
+  expect(parseConversationsHash('#/conversations/nx-chatmsg-3')).toEqual({ conversation: null, anchor: null, lost: false, chatMessage: 'nx-chatmsg-3' })
+  for (const bad of ['nx-chatmsg-', 'nx-chatmsg-0', 'nx-chatmsg-03', `nx-chatmsg-${'1'.repeat(13)}`, 'nx-chatmsg-3?x=1'])
+    expect(parseConversationsHash(`#/conversations/${bad}`).chatMessage).toBeUndefined()
+})

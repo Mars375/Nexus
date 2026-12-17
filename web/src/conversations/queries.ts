@@ -101,8 +101,10 @@ export function useMessagePlace(msg: string, enabled: boolean) {
 export type SendCallbacks = {
   onCreated: (msg: string) => void
   onFailed: (msg: string, error: unknown) => void
-  onSettled: (msg: string) => void
 }
+
+/** The sends of tasks born from messages, in the mutation cache: it outlives the views. */
+export const createTaskKey = ['conversations', 'create-task']
 
 /**
  * A task born from a message (PR 7 T7): never retried, by TanStack or by itself — the server is
@@ -112,6 +114,7 @@ export type SendCallbacks = {
 export function useCreateTaskFromMessage(callbacks: SendCallbacks) {
   const refresh = useRefresh()
   return useMutation({
+    mutationKey: createTaskKey,
     mutationFn: ({ msg, draft }: { msg: string; draft: MessageTaskDraft }) => conversationsApi.createTask(msg, draft),
     onSuccess: (task, { msg }) => {
       toast.success(`Tâche créée : ${task.title}`, {
@@ -120,10 +123,7 @@ export function useCreateTaskFromMessage(callbacks: SendCallbacks) {
       callbacks.onCreated(msg)
     },
     onError: (error, { msg }) => callbacks.onFailed(msg, error),
-    onSettled: (_task, _error, { msg }) => {
-      callbacks.onSettled(msg)
-      return refresh()
-    },
+    onSettled: () => refresh(),
     retry: false,
     networkMode: 'always',
   })

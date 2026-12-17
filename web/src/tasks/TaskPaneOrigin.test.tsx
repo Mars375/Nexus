@@ -30,3 +30,14 @@ test('a task not born from a message: nothing, even with an origin', () => {
   const { container } = render(<OriginLine task={task({ origin_message_ref: null, origin_message: null, origin: 'note' })} />)
   expect(container).toBeEmptyDOMElement()
 })
+
+test('born in the native chat: a link the Conversations view resolves, whatever `origin_message` says', () => {
+  const { container } = render(<OriginLine task={task({ origin_message_ref: 'nx-chatmsg-3', origin_message: null })} />)
+  expect(screen.getByRole('link', { name: 'Née de nx-chatmsg-3' })).toHaveAttribute('href', '#/conversations/nx-chatmsg-3')
+  expect(container).not.toHaveTextContent('index')
+})
+
+test.each(['nx-chatmsg-0', 'nx-chatmsg-3x', `nx-chatmsg-${'1'.repeat(13)}`])('%s is not a chat reference: no link', (ref) => {
+  render(<OriginLine task={task({ origin_message_ref: ref, origin_message: null })} />)
+  expect(screen.queryByRole('link')).toBeNull()
+})

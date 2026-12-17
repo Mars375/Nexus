@@ -49,6 +49,33 @@ export function useChatChannel(enabled: boolean) {
   })
 }
 
+export const chatSearchKey = (q: string) => [...chatsKey, 'search', q]
+
+/** Beside the sessions search and like it (O7): on submit only, never again by itself. */
+export function useChatSearch(q: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: chatSearchKey(q ?? ''),
+    queryFn: ({ signal }) => chatsApi.search(q!, signal),
+    enabled: enabled && q !== null,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    ...common,
+  })
+}
+
+/** Where a native message sits (« Née de »); read once per visit, never kept. */
+export function useChatMessagePlace(msg: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...chatsKey, 'place', msg],
+    queryFn: ({ signal }) => chatsApi.place(msg, signal),
+    enabled,
+    refetchOnWindowFocus: false,
+    ...common,
+    gcTime: 0,
+  })
+}
+
 /**
  * A new empty discussion. Never retried, by TanStack or by itself: the server is not idempotent,
  * and a lost answer may hide a created discussion (the list shows it on its next read).
