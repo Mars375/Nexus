@@ -2,7 +2,7 @@
 
 **Version :** 0.2 (refonte : application autonome — ADR-011)
 **Date :** 2026-09-28
-**Mise à jour d'état :** 2026-11-05
+**Mise à jour d'état :** 2026-12-19
 
 ---
 
@@ -92,6 +92,8 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 **Critère de sortie :** Loïc n'ouvre plus Telegram ni WhatsApp pour suivre ou relancer ses agents ; un rendez-vous réel pris depuis Nexus.
 
+**Réserves au 2026-12-19 (Phase 3 toujours ouverte) :** (1) la preuve réelle du chat natif sur Helios (cadrage du lot 2, §4.9 et §14.6), à lancer avec un jeton de Loïc avant d'allumer le canal (`NEXUS_CHAT_HERMES_GATEWAY`, éteint par défaut) ; (2) la PR 6 du lot 2 : lecture des conversations Telegram `dm` de Helios. Le contact d'un tiers (lot 3, « un rendez-vous réel pris depuis Nexus ») attend le choix du canal par Loïc (cadrage du lot 2, §13). La Phase 3 n'est pas close.
+
 ## Jalon transversal — Application Windows
 
 **Quand :** dès que le noyau (Phase 1) est stable, au moment choisi par Loïc ; ne bloque aucune phase.
@@ -106,7 +108,7 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 **Point de départ :** l'UI parle déjà uniquement à l'API (ADR-017) et le serveur sait écouter sur le tailnet (ADR-021). Le serveur ne sert pas l'interface : un téléphone atteint l'API, mais ne charge pas l'UI. À décider au cadrage : service de l'interface sur le tailnet, application installable (PWA ou Tauri mobile), notifications, vues prioritaires sur petit écran.
 
-## Phase 4 — Inbox et planning
+## Phase 4 — Inbox et planning (ouverte le 2026-12-19 à la demande de Loïc)
 
 **Objectif :** mails et agenda traités dans Nexus.
 
@@ -117,6 +119,8 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 - Accès Gmail cadré (scope validé).
 
 **Critère de sortie :** une semaine de mails et d'agenda traitée depuis Nexus.
+
+**Avancement :** cadrage `docs/superpowers/specs/2026-12-19-phase4-inbox-planning-design.md` et ADR-028 (accepté par le fil principal le 2026-12-19 ; l'accès Gmail reste à Loïc), issue #260. Trois lots, dans cet ordre : A sans accès externe (Inbox des questions et validations d'agents, Planning des échéances et relances, jobs cron de Hermes en lecture ; 6 PR) ; B l'agenda Google en lecture par `gog` (2 PR, plus une sous condition pour répondre aux invitations) ; C Gmail (lecture et tri, brouillons, envoi validé ; 8 PR). L'accès Gmail (compte, scope, agenda dans la même connexion, client OAuth, emplacement du jeton) revient à Loïc (ADR-024) : questions groupées au §15 du cadrage. Le lot A n'attend rien.
 
 ## Phase 5 — Code et système
 
@@ -146,7 +150,7 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 ## Prochaine action immédiate
 
-**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) clos (#204 : PR 0 à 7 fusionnées, sessions Claude Code, Codex et Hermes lues, tâche née d'un message) ; lot 2 (chat natif et passerelle Hermes, ADR-027) : PR 1 à 3d-ii fusionnées (modèle, API, `attach`, client de la passerelle, tours, envoyeur, attente) ; le travailleur du chat est branché dans le lifespan (PR 3d-iii, canal éteint par défaut) ; **la preuve réelle sur Helios (§4.9, §14.6) reste à lancer avec un jeton de Loïc** avant d'activer le canal. La PR 4 (gestes Réessayer, Relire, Arrêter, Clore le tour perdu, côté serveur) est livrée avec la PR 4c. La vue du chat (PR 5) est livrée : 5a (bascule « Discussions » / « Sessions lues », liste, nouvelle discussion), 5b (fil, saisie, confirmation du masquage), 5c-i (les cinq gestes, suppression d'une discussion), 5c-ii (recherche en deux groupes, tâche et « Née de » depuis le chat) ; le test de bout en bout sur une fausse passerelle Hermes (5c-ii-b) couvre l'envoi, « Helios répond… », la réponse, Arrêter, la suppression, la recherche en deux groupes et « Née de ». Reste la PR 6 (lecture des conversations Telegram de Helios).
+**Phase 1 :** close le 2026-11-01. **Phase 2 (Exécution) :** close le 2026-11-26 par l'agent (ADR-024). **Phase 3 (Conversations) :** ouverte ; lot 1 (#204, ADR-025) clos (#204 : PR 0 à 7 fusionnées, sessions Claude Code, Codex et Hermes lues, tâche née d'un message) ; lot 2 (chat natif et passerelle Hermes, ADR-027) : PR 1 à 5 fusionnées (modèle, API, `attach`, client de la passerelle, tours, envoyeur, attente, travailleur branché dans le lifespan avec le canal éteint par défaut, gestes côté serveur, vue du chat et son test de bout en bout sur une fausse passerelle Hermes). Deux réserves restent, en tâches auxiliaires : **la preuve réelle sur Helios (§4.9, §14.6), à lancer avec un jeton de Loïc** avant d'activer le canal, et la PR 6 (lecture des conversations Telegram de Helios). **Phase 4 (Inbox et planning) :** ouverte le 2026-12-19 à la demande de Loïc (#260, ADR-028). Opération principale : le lot A, sans accès externe, en commençant par la PR A1a (`GET /api/inbox`, `architect` d'abord). En parallèle, Loïc répond aux questions groupées du cadrage (§15) pour débloquer les lots B et C.
 
 ---
 
