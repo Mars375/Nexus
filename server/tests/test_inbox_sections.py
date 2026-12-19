@@ -112,6 +112,45 @@ def test_a_failing_section_is_unknown_and_the_others_still_answer(
     assert "SELECT" not in lines[0] and str(orig) not in lines[0]
 
 
+def test_a_failed_reopening_keeps_the_answer_and_the_sections_without_the_base(
+    client, monkeypatch, caplog
+):
+    def broken_then_no_base(context):
+        def refused(*_args, **_kwargs):
+            raise OperationalError("BEGIN", {}, sqlite3.OperationalError("database is locked"))
+
+        # The reopening after this failure fails too: no connection is handed out any more.
+        monkeypatch.setattr(context.session, "connection", refused)
+        refused()
+
+    asks = replace(sections.SECTIONS[0], read=broken_then_no_base)
+    monkeypatch.setattr(sections, "SECTIONS", (asks, sections.Section("fake", "test", healthy)))
+    with caplog.at_level(logging.WARNING, logger="nexus.inbox"):
+        res = client.get("/api/inbox")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["asks"]["state"] == "unknown" and body["asks"]["code"] == "db_busy"
+    assert body["fake"]["state"] == "ok" and body["fake"]["items"] == [{"n": 1}]
+    lines = [r.getMessage() for r in caplog.records if r.name == "nexus.inbox"]
+    assert lines[0].startswith("inbox : section asks illisible (db_busy, ")
+    assert lines[1].startswith("inbox : reprise de la lecture impossible (db_busy, ")
+    assert all("BEGIN" not in line and "locked" not in line for line in lines)
+
+
+def test_no_reopening_after_the_last_section(client, monkeypatch):
+    def broken(context):
+        def refused(*_args, **_kwargs):
+            raise AssertionError("reprise inutile après la dernière section")
+
+        monkeypatch.setattr(context.session, "connection", refused)
+        raise OperationalError("SELECT 1", {}, sqlite3.OperationalError("database is locked"))
+
+    monkeypatch.setattr(sections, "SECTIONS", (replace(sections.SECTIONS[0], read=broken),))
+    res = client.get("/api/inbox")
+    assert res.status_code == 200 and res.json()["asks"]["state"] == "unknown"
+
+
 def test_any_other_error_is_a_bug_and_is_not_swallowed(client, monkeypatch):
     def wrong(_context):
         raise ValueError("bogue")

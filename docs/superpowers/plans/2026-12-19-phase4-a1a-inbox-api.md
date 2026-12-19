@@ -102,7 +102,7 @@ Horloge figée par `freeze` ; demandes créées par `POST /api/events` (sujets d
 
 ## 6. Étapes (une par commit ou presque)
 
-1. Tests 1 à 20 écrits, vus rouges (`uv run --directory server pytest server/tests/test_inbox_*.py`).
+1. Tests 1 à 20 écrits, vus rouges (`uv run --directory server pytest tests/test_inbox_access.py tests/test_inbox_asks.py tests/test_inbox_sections.py` : `--directory` se place dans `server/` avant pytest, et PowerShell ne développe pas un glob pour une commande native).
 2. `approvals/items.py` et `now.py` qui l'appelle ; `test_now.py` vert sans changement.
 3. `permissions.check_inbox` ; `inbox/sections.py` ; `inbox/asks.py` ; `inbox/api.py` ; `app.py`.
 4. Tests verts ; mutation de contrôle (checklist §9) : inverser la borne d'échéance (`<` au lieu de `<=` dans un `effective_status` remplacé) et retirer le filtre `needs` font chacun échouer au moins un test, puis on revient.

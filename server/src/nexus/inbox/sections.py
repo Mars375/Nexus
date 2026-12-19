@@ -60,20 +60,36 @@ def run_sections(session: Session, actor: str, measured: datetime, limit: int) -
     """Every section in order; `SECTIONS` is read at each call (the tests replace it)."""
     context = SectionContext(session, actor, measured, limit)
     answer: dict[str, dict] = {}
-    for section in SECTIONS:
+    registry = SECTIONS
+    for index, section in enumerate(registry):
         try:
             answer[section.name] = section.read(context)
         except SQLAlchemyError as exc:
-            code = passes.db_code(exc)
-            orig = getattr(exc, "orig", None)
-            name = getattr(orig, "sqlite_errorname", None) or type(orig or exc).__name__
+            code, name = _describe(exc)
             log.warning("inbox : section %s illisible (%s, %s)", section.name, code, name)
             answer[section.name] = unknown_section(section, measured, code)
-            # The failed read may have left the transaction unusable: the next sections read in
-            # a new one (they no longer share the instant of the sections before, plan §8).
-            session.rollback()
-            session.connection().exec_driver_sql("BEGIN")
+            if index < len(registry) - 1:
+                _reopen(session)
     return answer
+
+
+def _describe(exc: SQLAlchemyError) -> tuple[str, str]:
+    """A fixed code and the driver's error name: never the SQL, a parameter or the message."""
+    orig = getattr(exc, "orig", None)
+    name = getattr(orig, "sqlite_errorname", None) or type(orig or exc).__name__
+    return passes.db_code(exc), name
+
+
+def _reopen(session: Session) -> None:
+    """A new read transaction for the next sections (they no longer share the instant of the
+    sections before, plan §8). If it fails, the answer stays a 200: a next section that needs the
+    base fails in its own `unknown` entry, one that does not answers `ok`."""
+    try:
+        session.rollback()
+        session.connection().exec_driver_sql("BEGIN")
+    except SQLAlchemyError as exc:
+        code, name = _describe(exc)
+        log.warning("inbox : reprise de la lecture impossible (%s, %s)", code, name)
 
 
 def snapshot(session: Session, actor: str, limit: int) -> dict:
