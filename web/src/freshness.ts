@@ -2,7 +2,7 @@
  * Fraîcheur des données (ADR-005) : cadence de relecture par type, et règle de péremption.
  * Une donnée est périmée quand elle a plus de STALE_FACTOR relectures de retard.
  */
-export type FreshnessKind = 'tasks' | 'health' | 'nodes' | 'now' | 'inbox'
+export type FreshnessKind = 'tasks' | 'health' | 'nodes' | 'now' | 'inbox' | 'planning'
 
 export const REFRESH_MS: Record<FreshnessKind, number> = {
   tasks: 10_000,
@@ -11,6 +11,8 @@ export const REFRESH_MS: Record<FreshnessKind, number> = {
   now: 10_000,
   // Phase 4 rule 9: the views re-read every 60 s so that a lapse follows the clock; live messages do the rest.
   inbox: 60_000,
+  // Same rule for the Planning: an instant that passes moves to « En retard » at the next read.
+  planning: 60_000,
 }
 
 export const STALE_FACTOR = 3
@@ -22,6 +24,7 @@ export const SOURCE_OF: Record<FreshnessKind, string> = {
   nodes: 'tailscale',
   now: 'nexus.db',
   inbox: 'nexus.db',
+  planning: 'nexus.db',
 }
 
 export type Provenanced = { source: string; measured_at: string; source_url?: string | null }

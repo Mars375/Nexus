@@ -34,11 +34,11 @@ function renderApp(hash: string, inbox: (url: string) => Response) {
 const nav = () => screen.getByRole('navigation', { name: 'Vues' })
 const inboxLink = () => within(nav()).getByRole('link', { name: /^Inbox/ })
 
-test('#/inbox ouvre l\'Inbox, placée entre Maintenant et Travail', async () => {
+test('#/inbox ouvre l\'Inbox, placée entre Maintenant et Planning', async () => {
   renderApp('#/inbox', () => Response.json({ asks: section() }))
   expect(inboxLink()).toHaveAttribute('aria-current', 'page')
-  expect(within(nav()).getAllByRole('link').map((a) => /^(Maintenant|Inbox|Travail|Conversations)/.exec(a.textContent ?? '')?.[1]))
-    .toEqual(['Maintenant', 'Inbox', 'Travail', 'Conversations'])
+  expect(within(nav()).getAllByRole('link').map((a) => /^(Maintenant|Inbox|Planning|Travail|Conversations)/.exec(a.textContent ?? '')?.[1]))
+    .toEqual(['Maintenant', 'Inbox', 'Planning', 'Travail', 'Conversations'])
   expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()
 })
 

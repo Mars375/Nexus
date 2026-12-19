@@ -56,6 +56,13 @@ describe('listProvenance', () => {
   })
 })
 
+describe('Planning', () => {
+  test('le Planning se relit toutes les 60 s, depuis nexus.db', () => {
+    expect(REFRESH_MS.planning).toBe(60_000)
+    expect(SOURCE_OF.planning).toBe('nexus.db')
+  })
+})
+
 describe('Maintenant', () => {
   test('Maintenant se relit comme les tâches, depuis nexus.db', () => {
     expect(REFRESH_MS.now).toBe(10_000)
