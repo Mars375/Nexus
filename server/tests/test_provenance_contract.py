@@ -165,6 +165,7 @@ def test_the_walker_sees_every_router(client):
     assert "/api/chats/{chat_ref}" in routes, "routeur chats oublié"
     assert "/api/chat-channels" in routes, "routeur chat-channels oublié"
     assert "/api/inbox" in routes, "routeur inbox oublié"
+    assert "/api/planning" in routes, "routeur planning oublié"
 
 
 def test_a_required_query_parameter_without_a_value_fails_loudly(client, monkeypatch):
