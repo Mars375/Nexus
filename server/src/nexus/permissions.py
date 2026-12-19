@@ -107,3 +107,14 @@ def check_chats(actor: str) -> None:
         raise Forbidden(
             "human_only", "discussions : réservées aux humains (messages privés de Loïc)"
         )
+
+
+def check_inbox(actor: str) -> None:
+    """The Inbox gathers what waits for Loïc: humans only (ADR-028, I2). Checked by the router
+    before any validation or read. In lot A it hides nothing (agents still read the asks through
+    `/api/approvals` and `/api/now`): it keeps the rule fixed for when mail and calendar arrive."""
+    if actor not in HUMANS:
+        raise Forbidden(
+            "human_only",
+            "inbox : réservée aux humains (demandes adressées à Loïc, puis mails et agenda)",
+        )

@@ -44,6 +44,7 @@ from nexus.db import make_engine
 from nexus.events import api as events_api
 from nexus.events.service import EventNotFound
 from nexus.hosts import HostCheckMiddleware
+from nexus.inbox import api as inbox_api
 from nexus.logs import AccessLogMiddleware
 from nexus.permissions import Forbidden
 from nexus.runs import api as runs_api
@@ -230,6 +231,8 @@ def create_app(
     app.include_router(approvals_api.router)
     app.include_router(runs_api.router)
     app.include_router(now_view.router)
+    # Humans only (ADR-028 I2): what waits for Loïc, refused to an agent before any read.
+    app.include_router(inbox_api.router)
     # Humans only (ADR-025 D11): the router refuses an agent before any read.
     app.include_router(conversations_api.router)
     # The native chat (ADR-027): humans only too; reads, then writes (fixed paths first).
