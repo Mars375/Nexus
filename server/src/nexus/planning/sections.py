@@ -20,6 +20,8 @@ from sqlalchemy.orm import Session
 
 from nexus.clock import now
 from nexus.conversations import passes
+from nexus.cron_hermes.section import CRON_EMPTY, CronReader, read_cron
+from nexus.cron_hermes.section import SOURCE as CRON_SOURCE
 from nexus.planning.asks import read_asks
 from nexus.planning.tasks import TASKS_EMPTY, read_tasks
 from nexus.planning.window import Window, window_of
@@ -35,6 +37,8 @@ class SectionContext:
     actor: str  # the token's actor, always a human (checked by the router)
     measured: datetime
     window: Window
+    # The Hermes cron reader (`app.state.cron`), None when its setting is absent (PR A3a).
+    cron: CronReader | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,8 @@ class Section:
 SECTIONS: tuple[Section, ...] = (
     Section("tasks", "nexus.db", read_tasks, TASKS_EMPTY),
     Section("asks", "nexus.db", read_asks),
+    # Last: it reads files, not `nexus.db`, and catches its own errors (plan A3a C14).
+    Section("cron", CRON_SOURCE, read_cron, CRON_EMPTY),
 )
 
 
@@ -95,7 +101,8 @@ def _reopen(session: Session) -> None:
         log.warning("planning : reprise de la lecture impossible (%s, %s)", code, name)
 
 
-def snapshot(session: Session, actor: str, first: date | None, days: int) -> dict:
+def snapshot(session: Session, actor: str, first: date | None, days: int,
+             cron: CronReader | None = None) -> dict:
     """One read transaction, one clock reading (the default day comes from it), every section;
     nothing is written."""
     # pysqlite opens no transaction before a SELECT: without an explicit BEGIN each read would
@@ -103,4 +110,4 @@ def snapshot(session: Session, actor: str, first: date | None, days: int) -> dic
     session.connection().exec_driver_sql("BEGIN")
     measured = now()
     return run_sections(SectionContext(session, actor, measured,
-                                       window_of(first, days, measured)))
+                                       window_of(first, days, measured), cron))

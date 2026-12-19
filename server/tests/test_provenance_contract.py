@@ -11,9 +11,11 @@ import pytest
 from chats_support import new_thread, seed_out
 from conversations_api_support import enabled_settings, message_ids
 from conversations_api_support import seed as seed_conversation
+from cron_hermes_support import cron_dir, write_jobs, write_ticker
 from runs_support import dispatch, register
 
 from nexus.chats.settings import ChatSettings
+from nexus.cron_hermes.settings import CronSettings
 
 AT = "2026-09-29T09:05:00+02:00"
 # Query parameters a route requires; `q` must match a seeded message (an empty `hits` list would
@@ -25,8 +27,13 @@ QUERY = {"/api/conversations/search": {"q": "pont"}, "/api/chats/search": {"q": 
 def settings(tmp_path):
     # Both conversation readers set: without them the API hides every seeded conversation (O3).
     # The chat channel on (a Hermes binary that does not exist: nothing is registered nor run).
+    # The Hermes cron folder set, on files built here (PR A3a): the `cron` section is read.
+    folder = cron_dir(tmp_path)
+    write_jobs(folder)
+    write_ticker(folder)
     return enabled_settings(tmp_path, chats=ChatSettings(hermes_gateway=True),
-                            hermes_bin=str(tmp_path / "pas-de-hermes"))
+                            hermes_bin=str(tmp_path / "pas-de-hermes"),
+                            cron=CronSettings(hermes_dir=folder))
 
 
 def fill_path(path: str, values: dict[str, str]) -> str:
@@ -151,6 +158,13 @@ def test_every_api_get_route_returns_entities_with_provenance(client):
             assert found, f"{path} : aucune entité à vérifier"
         for entity in found:
             check_entity(entity)
+
+
+def test_the_walker_sees_a_read_cron_section(client):
+    body = client.get("/api/planning").json()
+    assert body["cron"]["state"] == "ok" and body["cron"]["total"] == 1
+    assert body["cron"] in entities(body)
+    check_entity(body["cron"])
 
 
 def test_the_walker_sees_every_router(client):

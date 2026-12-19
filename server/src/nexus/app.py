@@ -40,6 +40,7 @@ from nexus.config import Settings
 from nexus.conversations import api as conversations_api
 from nexus.conversations import loop as conv_loop
 from nexus.conversations import models as conv_models
+from nexus.cron_hermes.section import CronReader
 from nexus.db import make_engine
 from nexus.events import api as events_api
 from nexus.events.service import EventNotFound
@@ -219,6 +220,9 @@ def create_app(
         HostCheckMiddleware, allowed_hosts=settings.allowed_hosts | settings.host_literals
     )
     app.state.settings = settings
+    # Hermes cron jobs, read at the Planning's request (PR A3a): None when off; a refused folder
+    # stops here with a fixed message, a missing one only makes the section `unavailable`.
+    app.state.cron = CronReader.configured(settings.cron)
     app.state.chat_channel = chats_channel.ChannelProbe()  # `attach` at most once a minute (G12)
     app.state.chat_retries = chats_retry_ledger.RetryLedger()  # retries of the hour (PR 4a, H2)
     # Empty by default: no executor is wired in this build (ADR-023, lot B), dispatching is a 409.
