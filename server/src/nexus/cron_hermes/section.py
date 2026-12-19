@@ -32,6 +32,7 @@ from nexus.cron_hermes.settings import (
     check_dir,
 )
 from nexus.cron_hermes.ticker import read_ticker
+from nexus.planning.window import utc
 
 if TYPE_CHECKING:
     from nexus.planning.sections import SectionContext
@@ -93,7 +94,7 @@ class CronReader:
     def section(self, measured: datetime, window: Window) -> dict:
         with self._lock:
             last = self._last
-            if last is None or not timedelta(0) <= measured - last.measured <= TTL:
+            if last is None or not timedelta(0) <= utc(measured) - utc(last.measured) <= TTL:
                 last = self._last = self._refresh(measured)
                 if last.code is None:
                     self._good = last

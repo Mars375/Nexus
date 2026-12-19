@@ -10,7 +10,7 @@ import os
 import sqlite3
 import subprocess
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from conftest import ActorClient, tailscale_json
@@ -273,3 +273,17 @@ def test_executions_db_is_never_opened_nor_stat(client, folder, monkeypatch):
     assert (hashlib.sha256(base.read_bytes()).hexdigest(), os.stat(base).st_mtime_ns) == before
     assert sorted(p.name for p in folder.iterdir()) == ["executions.db", "jobs.json"]
     assert fake_secret() not in str(cron)
+
+
+def test_the_cache_age_ignores_the_repeated_hour_of_the_autumn_change(client, folder, monkeypatch):
+    """One hour apart (fold 0 then 1): a wall-clock subtraction would call it 10 s."""
+    from zoneinfo import ZoneInfo
+
+    paris = ZoneInfo("Europe/Paris")
+    seen = stat_calls(monkeypatch, folder)
+    freeze(monkeypatch, datetime(2027, 10, 31, 2, 30, 0, tzinfo=paris, fold=0))
+    planning(client)
+    after_first = len(seen)
+    freeze(monkeypatch, datetime(2027, 10, 31, 2, 30, 10, tzinfo=paris, fold=1))
+    planning(client)
+    assert len(seen) > after_first

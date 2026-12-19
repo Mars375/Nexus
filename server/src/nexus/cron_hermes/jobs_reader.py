@@ -166,9 +166,13 @@ def _instant(value: object) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return None
+        utc(parsed)  # an extreme offset overflows here, not later in the answer
+        paris_day(parsed)
+    except (ValueError, OverflowError):
         return None
-    return parsed if parsed.tzinfo is not None else None
+    return parsed
 
 
 def effective_state(enabled: bool, stored: str | None, paused_mark: bool) -> str:

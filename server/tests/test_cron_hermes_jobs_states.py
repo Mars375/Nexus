@@ -112,7 +112,8 @@ def test_only_a_scheduled_job_is_late(tmp_path, enabled, state):
 
 
 @pytest.mark.parametrize("value", ["2026-12-20T08:00:00", "demain", "", 1766214000,
-                                   "2026-12-20T08:00:00+01:00" + "0" * 50])
+                                   "2026-12-20T08:00:00+01:00" + "0" * 50,
+                                   "9999-12-31T23:00:00-02:00", "0001-01-01T00:00:00+02:00"])
 def test_an_unreadable_instant_is_null_and_the_job_stays(tmp_path, value):
     item = _one(tmp_path, next_run_at=value, last_run_at=value)
     assert item["next_run_at"] is None and item["day"] is None and item["late"] is False
