@@ -1,8 +1,9 @@
 // The Inbox in the navigation: its route, its place, and the counter of pending asks.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
+import { clearToken, markLocked, markUnlocked, setToken } from './auth'
 import { pending, section } from './inbox/testSupport'
 
 afterEach(() => {
@@ -69,4 +70,28 @@ test('réponse sans section asks : pas de nombre, pas de plantage', async () => 
   const reads = renderApp('#/travail', () => Response.json({}))
   await waitFor(() => expect(reads).toContain('/api/inbox?limit=1'))
   expect(inboxLink().textContent).toBe('Inbox')
+})
+
+test('verrouillage depuis l\'Inbox : le brouillon survit, la liste est relue après le déverrouillage', async () => {
+  const TOKEN = 'nxt_' + 'B'.repeat(43)
+  setToken(TOKEN)
+  let refuse = false
+  const reads = renderApp('#/inbox', () => refuse
+    ? Response.json({ detail: { code: 'invalid_token', message: 'refus' } }, { status: 401 })
+    : Response.json({ asks: section({ items: [pending(1)] }) }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Demande 1' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Ta réponse' }), { target: { value: 'gardé sous verrou' } })
+  refuse = true
+  act(() => markLocked('invalid_token'))
+  expect(await screen.findByRole('heading', { name: 'Nexus verrouillé' })).toBeInTheDocument()
+  expect(screen.queryByRole('navigation', { name: 'Vues' })).toBeNull()
+  refuse = false
+  const before = reads.filter((u) => u.startsWith('/api/inbox')).length
+  fireEvent.change(screen.getByLabelText('Jeton d’accès'), { target: { value: TOKEN } })
+  fireEvent.click(screen.getByRole('button', { name: 'Déverrouiller' }))
+  expect(await screen.findByRole('navigation', { name: 'Vues' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Ta réponse' })).toHaveValue('gardé sous verrou')
+  await waitFor(() => expect(reads.filter((u) => u.startsWith('/api/inbox')).length).toBeGreaterThan(before))
+  clearToken()
+  markUnlocked()
 })

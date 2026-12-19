@@ -5,7 +5,7 @@ import type { InboxAsks } from './inboxApi'
 import { useHeldApprovals } from './queries'
 
 /** One card of the list: the ask to show, and why its form is read only while its state is read. */
-export type Row = { ask: NowAsk; holdNote?: string }
+export type Row = { ask: NowAsk; held: boolean; holdNote?: string }
 
 const READING = 'Cette demande a quitté l\'Inbox : relecture de son état…'
 const UNREADABLE = 'Cette demande a quitté l\'Inbox et son état n\'a pas pu être relu : rien n\'est envoyé d\'ici.'
@@ -24,7 +24,8 @@ export function useHeldAsks(asks: InboxAsks | undefined, dataUpdatedAt: number, 
   // Every ask seen in the list, by reference: what a held row shows. Read and pruned during render,
   // so a row that leaves the list is held in the same render (an effect would unmount its card once).
   const seen = useRef(new Map<string, NowAsk>())
-  // Failed sends, with the time of the failure: they pin their row until a newer read lists it again.
+  // Sends under way or failed, with their time: they pin their row until a newer read lists it again
+  // (pinned from the start, so a live re-read that drops the row before a 409 arrives keeps it).
   const [pins, setPins] = useState<ReadonlyMap<string, number>>(new Map())
 
   const items = asks?.items ?? []
@@ -45,10 +46,10 @@ export function useHeldAsks(asks: InboxAsks | undefined, dataUpdatedAt: number, 
   const held: Row[] = heldRefs.map((ref) => {
     const last = seen.current.get(ref)!
     const lapsed = expiredByRef.get(ref)
-    if (lapsed) return { ask: lapsed }
+    if (lapsed) return { ask: lapsed, held: true }
     const read = readOf.get(ref)
-    if (read?.data) return { ask: { ...last, approval: read.data } }
-    return { ask: last, holdNote: read?.isError ? UNREADABLE : READING }
+    if (read?.data) return { ask: { ...last, approval: read.data }, held: true }
+    return { ask: last, held: true, holdNote: read?.isError ? UNREADABLE : READING }
   })
 
   // A pin goes once a read newer than the failure lists the ask again (it is still pending).
@@ -69,7 +70,7 @@ export function useHeldAsks(asks: InboxAsks | undefined, dataUpdatedAt: number, 
     return next
   })
 
-  const rows: Row[] = [...items.map((ask) => ({ ask })), ...held]
+  const rows: Row[] = [...items.map((ask) => ({ ask, held: false })), ...held]
   /** The expired asks to show in their own group: not those held in the list. */
   const expired = (asks?.expired ?? []).filter((a) => !heldRefs.includes(refOf(a)))
   return { rows, expired, pin, unpin }

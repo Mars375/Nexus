@@ -66,6 +66,28 @@ test('409 sur « Refuser » sans rien saisir : l\'explication reste sur la carte
   expect(await screen.findByRole('alert')).toHaveTextContent('déjà validée par loic')
   expect(await screen.findByText('validée', { exact: true })).toBeInTheDocument()
   expect(screen.queryByText('en attente', { exact: true })).toBeNull()
+  // Nothing typed, so no « Effacer le brouillon »: the row is dismissed by hand.
+  fireEvent.click(screen.getByRole('button', { name: 'Retirer de la liste' }))
+  expect(await screen.findByText('Rien n\'attend de réponse.')).toBeInTheDocument()
+})
+
+test('une relecture qui retire la ligne avant la réponse 409 ne fait pas disparaître l\'explication', async () => {
+  const srv = serve({ asks: section({ items: [pending(1, { kind: 'needs_human', subject: 'Publier ?' })] }) })
+  const client = show()
+  await openCard('Publier ?')
+  srv.approvals['nx-appr-1'] = approval({ ref: 'nx-appr-1', status: 'rejected', ...decided })
+  let answer: (r: Response) => void = () => {}
+  srv.reply = () => new Promise<Response>((resolve) => { answer = resolve })
+  fireEvent.click(screen.getByRole('button', { name: 'Refuser' }))
+  await waitFor(() => expect(srv.posts).toHaveLength(1))
+  srv.page = { asks: section() }
+  await act(() => client.refetchQueries({ queryKey: ['inbox', 'page'] })) // a live re-read lands first
+  // The new list has rendered (no count in the heading) before the card is looked for.
+  await waitFor(() => expect(screen.getByRole('heading', { name: /Questions et validations/ })).toHaveTextContent(/validations$/i))
+  expect(screen.getByRole('button', { name: 'Publier ?' })).toBeInTheDocument()
+  await act(async () => answer(refusal('approval_already_decided', 'déjà refusée par loic')))
+  expect(await screen.findByRole('alert')).toHaveTextContent('déjà refusée par loic')
+  expect(await screen.findByText('refusée', { exact: true })).toBeInTheDocument()
 })
 
 test('expirée pendant la saisie : la carte reste dans la liste, pas dans le groupe replié', async () => {

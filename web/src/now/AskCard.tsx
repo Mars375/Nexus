@@ -29,8 +29,8 @@ type Props = {
   onDraft: (ref: string, change: Partial<AskDraft>) => void
   /** Drops the draft of an approval: after a successful send, or when Loïc discards it. */
   onSent: (ref: string) => void
-  /** Told before the views are read again: a failed send (the Inbox keeps the card), or a send recorded. */
-  onOutcome?: (ref: string, outcome: 'failed' | 'sent') => void
+  /** Told when a send starts, and before the views are read again: failed (the Inbox keeps the card) or recorded. */
+  onOutcome?: (ref: string, outcome: 'sending' | 'failed' | 'sent') => void
   /** Set by a view that holds a card whose ask left its list: the form stays read only, this text says why. */
   holdNote?: string
 }
@@ -65,6 +65,7 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent,
   async function send(run: () => Promise<unknown>) {
     if (inFlight.current || !approval) return
     inFlight.current = true
+    onOutcome?.(approval.ref, 'sending')
     setSending(true)
     setError(null)
     setUnsure(false)

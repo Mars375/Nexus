@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { NowAsk } from '@/api'
 import { Provenance } from '@/Provenance'
+import { Button } from '@/ui'
 import { useNow } from '@/useNow'
 import { AskCard } from '@/now/AskCard'
 import { useAskDrafts } from '@/now/askDrafts'
@@ -57,10 +58,10 @@ export function InboxView() {
     target?.focus()
   }, [rowKeys, said])
 
-  const outcome = (ask: NowAsk, result: 'failed' | 'sent') => {
+  const outcome = (ask: NowAsk, result: 'sending' | 'failed' | 'sent') => {
     const ref = ask.approval?.ref
     if (!ref) return
-    if (result === 'failed') return pin(ref)
+    if (result !== 'sent') return pin(ref)
     unpin(ref)
     refocusStatus.current = true
     setSaid(`${ask.kind === 'question' ? 'Réponse envoyée' : 'Décision envoyée'} : « ${ask.subject} ».`)
@@ -79,10 +80,18 @@ export function InboxView() {
   }
 
   const stateText = asks ? sectionStateText(asks.state, asks.code, 'les demandes') : null
-  const card = (ask: NowAsk, holdNote?: string) => (
-    <AskCard key={ask.event} ask={ask} now={now} fresh={false} holdNote={holdNote}
-      draft={ask.approval ? drafts.drafts[ask.approval.ref] : undefined} onDraft={drafts.patch} onSent={clear}
-      onOutcome={(_ref, result) => outcome(ask, result)} />
+  // One wrapper per row, always: a row that becomes held keeps the same card instance (its error, its open detail).
+  const card = (ask: NowAsk, held = false, holdNote?: string) => (
+    <div key={ask.event}>
+      <AskCard ask={ask} now={now} fresh={false} holdNote={holdNote}
+        draft={ask.approval ? drafts.drafts[ask.approval.ref] : undefined} onDraft={drafts.patch} onSent={clear}
+        onOutcome={(_ref, result) => outcome(ask, result)} />
+      {held && ask.approval && (
+        <Button variant="ghost" className="-mt-1 mb-1.5 px-1.5 py-0.5 text-xs" onClick={() => clear(ask.approval!.ref)}>
+          Retirer de la liste{drafts.drafts[ask.approval.ref] ? ' (le brouillon est effacé)' : ''}
+        </Button>
+      )}
+    </div>
   )
 
   return (
@@ -108,7 +117,7 @@ export function InboxView() {
               ) : rows.length === 0 ? (
                 <p className="m-0 text-muted">Rien n'attend de réponse.</p>
               ) : (
-                rows.map((r) => card(r.ask, r.holdNote))
+                rows.map((r) => card(r.ask, r.held, r.holdNote))
               )}
               {stateText === null && <More shown={asks.items.length} total={asks.total} />}
             </section>
