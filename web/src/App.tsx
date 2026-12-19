@@ -13,14 +13,16 @@ import { LockScreen } from './LockScreen'
 import { useLiveUpdates } from './liveUpdates'
 import { AskDraftsProvider } from './now/askDrafts'
 import { NowView } from './now/NowView'
+import { PlanningView } from './planning/PlanningView'
 import { WorkView } from './tasks/WorkView'
 import { Button } from './ui'
 
-type View = 'maintenant' | 'inbox' | 'travail' | 'conversations'
+type View = 'maintenant' | 'inbox' | 'planning' | 'travail' | 'conversations'
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'maintenant', label: 'Maintenant' },
   { id: 'inbox', label: 'Inbox' },
+  { id: 'planning', label: 'Planning' },
   { id: 'travail', label: 'Travail' },
   { id: 'conversations', label: 'Conversations' },
 ]
@@ -29,6 +31,7 @@ function currentView(): View {
   const hash = window.location.hash
   if (isConversationsHash(hash)) return 'conversations'
   if (hash === '#/inbox') return 'inbox'
+  if (hash === '#/planning') return 'planning'
   return hash === '#/travail' || hash.startsWith('#/travail/') ? 'travail' : 'maintenant'
 }
 
@@ -125,6 +128,8 @@ export default function App() {
               <ConversationsView route={conversation} />
             ) : view === 'inbox' ? (
               <InboxView />
+            ) : view === 'planning' ? (
+              <PlanningView />
             ) : (
               <NowView />
             )}

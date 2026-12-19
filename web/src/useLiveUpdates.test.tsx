@@ -61,8 +61,8 @@ describe('useLiveUpdates (câblage)', () => {
     expect(invalidate).not.toHaveBeenCalled()
     vi.advanceTimersByTime(LIVE_BATCH_MS)
     const keys = invalidate.mock.calls.map(([f]) => JSON.stringify(f))
-    expect(keys).toHaveLength(3) // list + detail + now, each once
-    expect(new Set(keys).size).toBe(3)
+    expect(keys).toHaveLength(4) // list + detail + now + planning, each once
+    expect(new Set(keys).size).toBe(4)
   })
 
   test('le démontage libère le lot : rien n\'est relu après, aucun timer en attente', async () => {

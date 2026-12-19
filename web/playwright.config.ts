@@ -33,6 +33,8 @@ export default defineConfig({
     { name: 'approvals', testMatch: /approvals.spec.ts/, dependencies: ['work'] },
     // inbox.spec publishes its own asks (unique subjects); counts are read from the API, never assumed.
     { name: 'inbox', testMatch: /inbox\.spec\.ts/, dependencies: ['work'] },
+    // planning.spec creates its own dated tasks and asks (unique titles); counts are read from the API.
+    { name: 'planning', testMatch: /planning\.spec\.ts/, dependencies: ['work'] },
     { name: 'visuals', testMatch: /visuals.spec.ts/, dependencies: ['now'] },
     // auth.spec joue les 401 du vrai serveur (deux tests seulement les simulent) ; il émet puis révoque un jeton et crée une tâche (« Brouillon sous verrou »), sans effet sur les autres projets.
     // runs.spec confie des tâches au faux Codex du serveur de test ; il crée ses propres tâches.

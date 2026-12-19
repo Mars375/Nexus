@@ -53,9 +53,10 @@ describe('createLiveBatcher', () => {
     const batcher = createLiveBatcher(client)
     for (const id of ['nx-task-1', 'nx-task-2', 'nx-task-3', 'nx-task-4', 'nx-task-5']) batcher.push(task(id))
     vi.advanceTimersByTime(LIVE_BATCH_MS)
-    expect(invalidate).toHaveBeenCalledTimes(7) // liste + Maintenant + 5 détails
+    expect(invalidate).toHaveBeenCalledTimes(8) // liste + Maintenant + Planning + 5 détails
     expect(count(invalidate, { queryKey: ['tasks'], exact: true })).toBe(1)
     expect(count(invalidate, { queryKey: ['now'] })).toBe(1)
+    expect(count(invalidate, { queryKey: ['planning'] })).toBe(1)
     for (const id of ['nx-task-1', 'nx-task-2', 'nx-task-3', 'nx-task-4', 'nx-task-5']) {
       expect(count(invalidate, { queryKey: ['tasks', id] })).toBe(1)
     }
@@ -71,6 +72,22 @@ describe('createLiveBatcher', () => {
     batcher.push(task('nx-task-1'))
     vi.advanceTimersByTime(LIVE_BATCH_MS)
     expect(count(invalidate, { queryKey: ['inbox'] })).toBe(0)
+  })
+
+  test('un changement de tâche et un événement relisent tous deux le Planning (échéances, demandes)', () => {
+    const { client, invalidate } = spyClient()
+    const batcher = createLiveBatcher(client)
+    batcher.push(task('nx-task-1'))
+    vi.advanceTimersByTime(LIVE_BATCH_MS)
+    expect(count(invalidate, { queryKey: ['planning'] })).toBe(1)
+    invalidate.mockClear()
+    batcher.push({ type: 'event', event: 'e1', task: null, kind: 'question', cursor: CURSOR })
+    vi.advanceTimersByTime(LIVE_BATCH_MS)
+    expect(count(invalidate, { queryKey: ['planning'] })).toBe(1)
+    invalidate.mockClear()
+    batcher.push({ type: 'run_changed', task: 'nx-task-1', cursor: CURSOR })
+    vi.advanceTimersByTime(LIVE_BATCH_MS)
+    expect(count(invalidate, { queryKey: ['planning'] })).toBe(0)
   })
 
   test('deux changements de la même tâche relisent [tasks, id] une fois', () => {
@@ -200,10 +217,11 @@ describe('createLiveBatcher', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['now'] })
     })
 
-    test('un événement sans tâche relit seulement les événements, Maintenant et l\'Inbox', () => {
+    test('un événement sans tâche relit seulement les événements, Maintenant, l\'Inbox et le Planning', () => {
       const invalidate = run([{ type: 'event', event: 'nx-evt-9', task: null, kind: 'unknown', cursor: CURSOR }])
-      expect(invalidate).toHaveBeenCalledTimes(3)
+      expect(invalidate).toHaveBeenCalledTimes(4)
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['inbox'] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['planning'] })
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['events'] })
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['now'] })
       expect(filters(invalidate).some((f) => f.includes('"tasks"'))).toBe(false)

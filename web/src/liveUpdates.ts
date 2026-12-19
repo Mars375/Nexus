@@ -6,6 +6,7 @@ import { connectLive, type LiveMessage, type LiveState } from './live'
 import { tasksKey } from './tasks/queries'
 import { nowKey } from './now/queries'
 import { inboxKey } from './inbox/queries'
+import { planningKey } from './planning/queries'
 
 type InvalidateFilters = { queryKey: readonly unknown[]; exact?: boolean }
 /** What a message asks to refetch: `'all'` absorbs every other request. */
@@ -24,7 +25,13 @@ export const LIVE_MAX_DEFERRALS = 200
 function invalidationsFor(message: LiveMessage): Invalidation[] {
   switch (message.type) {
     case 'task_changed':
-      return [{ queryKey: tasksKey, exact: true }, { queryKey: ['tasks', message.task] }, { queryKey: nowKey }]
+      return [
+        { queryKey: tasksKey, exact: true },
+        { queryKey: ['tasks', message.task] },
+        { queryKey: nowKey },
+        // A due date or a follow-up set, moved or cleared, a task closed: the Planning re-reads.
+        { queryKey: planningKey },
+      ]
     case 'run_changed':
       return [
         { queryKey: ['tasks', message.task, 'runs'] },
@@ -38,6 +45,8 @@ function invalidationsFor(message: LiveMessage): Invalidation[] {
         { queryKey: nowKey },
         // An ask received, answered or decided is an event: the Inbox and its counter re-read.
         { queryKey: inboxKey },
+        // So does the Planning: an ask with a deadline arrives or leaves.
+        { queryKey: planningKey },
       ]
     case 'resync':
       return ['all']
