@@ -37,7 +37,7 @@ const inboxLink = () => within(nav()).getByRole('link', { name: /^Inbox/ })
 test('#/inbox ouvre l\'Inbox, placée entre Maintenant et Travail', async () => {
   renderApp('#/inbox', () => Response.json({ asks: section() }))
   expect(inboxLink()).toHaveAttribute('aria-current', 'page')
-  expect(within(nav()).getAllByRole('link').map((a) => a.textContent?.replace(/[,\d?].*$/, '').trim()))
+  expect(within(nav()).getAllByRole('link').map((a) => /^(Maintenant|Inbox|Travail|Conversations)/.exec(a.textContent ?? '')?.[1]))
     .toEqual(['Maintenant', 'Inbox', 'Travail', 'Conversations'])
   expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()
 })

@@ -15,8 +15,8 @@ export function InboxNavLabel({ label }: { label: string }) {
   const said = unknown ? 'nombre de demandes inconnu' : `${total} en attente`
   return (
     <span className="flex items-baseline justify-between gap-2">
-      {label}
-      <span className="sr-only">, {said}</span>
+      <span aria-hidden>{label}</span>
+      <span className="sr-only">{label}, {said}</span>
       <span aria-hidden title={unknown ? (count.isError ? 'Nombre de demandes en attente inconnu : la lecture a échoué.' : 'Nombre de demandes en attente inconnu : lecture en cours ou section illisible.') : undefined}
         className="min-w-5 rounded-sm bg-attention-soft px-1 text-center font-data text-[11px] font-semibold text-attention">
         {unknown ? '?' : total}
