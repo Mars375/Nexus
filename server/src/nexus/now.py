@@ -6,7 +6,7 @@ parce qu'elles auraient été lues à des instants différents.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import get_args
 
 from fastapi import APIRouter
@@ -14,9 +14,11 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from nexus.actors import Agent
-from nexus.approvals.service import consequence_of, effective_status, options_of
+from nexus.approvals.items import RECENT_WINDOW, ask_item
+from nexus.approvals.service import effective_status
 from nexus.auth.deps import Authenticated
 from nexus.clock import now
+from nexus.events.rules import ASK_KINDS
 from nexus.events.service import RUN_CLOSERS
 from nexus.models import Approval, Event, Task, TaskHistory
 from nexus.tasks.api import SessionDep
@@ -24,9 +26,8 @@ from nexus.tasks.api import SessionDep
 router = APIRouter(prefix="/api/now", tags=["maintenant"], dependencies=Authenticated)
 
 AGENT_ORDER: tuple[str, ...] = get_args(Agent)
-WINDOW = timedelta(days=7)
+WINDOW = RECENT_WINDOW
 DONE_LIMIT = 5
-ASK_KINDS = ("question", "needs_human")
 HUMAN = "loic"
 
 
@@ -114,17 +115,7 @@ def _asks(session: Session, measured: datetime, cutoff: datetime) -> list[dict]:
         status = effective_status(approval, measured) if approval else None
         if status == "expired" and approval.expires_at.astimezone(UTC) < cutoff:
             continue  # expired more than 7 days ago
-        asks.append({
-            "event": e.ref, "agent": e.actor, "kind": e.kind, "subject": e.subject,
-            "task": _ref(e.task_id), "at": _iso(e.at), "received_at": _iso(e.received_at),
-            "body": e.body, "options": options_of(e.payload),
-            "consequence": consequence_of(e.payload),
-            "approval": None if approval is None else {
-                "ref": approval.ref, "status": status, "expires_at": _iso(approval.expires_at),
-                "decided_by": answer.actor if answer else None,
-                "decided_at": _iso(answer.received_at) if answer else None,
-            },
-        })
+        asks.append(ask_item(e, approval, answer, status))
     return asks
 
 

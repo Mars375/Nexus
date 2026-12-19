@@ -74,6 +74,8 @@ Le tableau de tâches de Nexus, lisible par Loïc **et** par les agents.
 
 **Actions :** lire, trier, préparer une réponse (brouillon), créer une tâche ; **envoi toujours gated**.
 
+**API (Phase 4, PR A1a, ADR-028)** : `GET /api/inbox`, réservée aux humains (403 `human_only` pour un agent, avant toute validation ou lecture), `Cache-Control: no-store`. Chaque clé de premier niveau est une section, lue dans une même transaction et au même instant ; aujourd'hui seule `asks` existe, `calendar` puis `mail` s'ajouteront à côté (une section absente n'est pas encore offerte). Chaque section porte `source`, `measured_at`, `state` (`ok`, `disabled`, `unavailable`, `unknown`), `code`, `items`, `total` et `truncated` ; une section illisible (erreur de base) devient `unknown` avec `db_busy` ou `db_error` sans empêcher les autres de répondre. `asks` liste les questions et validations adressées au lecteur par un autre acteur, encore en attente à l'instant mesuré : échéance la plus proche d'abord, sans échéance en dernier, puis la plus ancienne reçue ; à côté, `expired` garde 7 jours celles dont l'échéance est passée (la plus récente d'abord), en lecture seule. Un élément a la forme d'une demande de Maintenant. `limit` (1 à 200, 200 par défaut) coupe chaque liste séparément ; `total`, `expired_total` comptent avant la coupe, `truncated`, `expired_truncated` disent qu'elle a eu lieu. Base sans demande : `state: "ok"`, listes vides, `total: 0` (« rien n'attend » n'est pas `unknown`). La vue arrive en A1b.
+
 ## 5. Planning — « Qu'est-ce qui vient ? »
 
 - Échéances et relances des tâches ;
