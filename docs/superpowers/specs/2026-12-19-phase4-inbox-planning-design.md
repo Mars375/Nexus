@@ -13,13 +13,13 @@
 **Dans Nexus.**
 
 1. Les demandes d'agents ont déjà leur état : table `approvals` (ADR-019), lecture `GET /api/approvals` (filtres `status`, `task`, `limit` ; `expired` calculé à la lecture), écriture `…/answer` et `…/decision`. `GET /api/approvals` ne filtre pas par destinataire (`needs`) : la vue Maintenant (`now.py`, `_asks`) le fait en Python. Le composant `AskCard` et ses brouillons (`askDrafts.ts`) savent répondre et trancher.
-2. Les tâches portent `due_at` et `follow_up_at` (DATA-MODEL §2.4). `follow_up_at` ne se pose que vers `blocked` (`STATUS_CHANGE_TARGETS`). `GET /api/tasks` filtre `due_before` en Python. Aucun planificateur n'existe : Nexus ne relance rien de lui-même (ADR-012).
+2. Les tâches portent `due_at` et `follow_up_at` (DATA-MODEL §2.4). Les deux se posent à la création et par `PATCH` sur toute tâche (`TaskCreate`, `TaskUpdate`, `UPDATABLE`) ; un changement de statut ne porte `follow_up_at` que vers `blocked` (`STATUS_CHANGE_TARGETS`), où une relance ou un plan est exigé. `GET /api/tasks` filtre `due_before` en Python. Aucun planificateur n'existe : Nexus ne relance rien de lui-même (ADR-012).
 3. `now.py` montre le motif à suivre pour un instantané cohérent : `BEGIN` explicite, une seule transaction de lecture, `measured_at` lu à l'horloge du serveur (`nexus.clock.now()`).
 4. La navigation (`App.tsx`) connaît trois vues : `maintenant`, `travail`, `conversations`.
 
 **Hermes cron sur cette machine.**
 
-5. La documentation de Hermes parle de `~/.hermes/cron/`. Ce dossier **n'existe pas** ici : `~/.hermes` ne contient que `logs`, `notes`, `patches`, `scripts`, `shared` et `state`. Le magasin réel est `%LOCALAPPDATA%\hermes\cron\` (la racine de Hermes sur cette machine, celle de `state.db`, ADR-025), qui contient entre autres `jobs.json`, `executions.db`, `deliveries.db`, `incidents.db`, `ticker_heartbeat`, `ticker_last_success`, des copies `jobs.json.bak-*` et des sorties de jobs, dont un rapport de triage de mails. D'où un réglage explicite, sans repli (I8).
+5. La documentation de Hermes parle de `~/.hermes/cron/`. Ce dossier **n'existe pas** ici : les dossiers de `~/.hermes` sont `logs`, `notes`, `patches`, `scripts`, `shared` et `state`. Le magasin réel est `%LOCALAPPDATA%\hermes\cron\` (la racine de Hermes sur cette machine, celle de `state.db`, ADR-025), qui contient entre autres `jobs.json`, `executions.db`, `deliveries.db`, `incidents.db`, `ticker_heartbeat`, `ticker_last_success`, des copies `jobs.json.bak-*` et des sorties de jobs, dont un rapport de triage de mails. D'où un réglage explicite, sans repli (I8).
 6. `jobs.json` est réécrit par remplacement atomique (`atomic_replace`, `mkstemp_beside` dans `cron/jobs.py`) : un lecteur voit un fichier entier. Clés d'un job vues dans le code : `id`, `name`, `enabled`, `paused`, `state`, `schedule`, `timezone`, `next_run_at`, `last_run_at`, `last_status`, `last_error`, mais aussi `prompt`, `script`, `deliver`, `skills`, `model`, `origin`, `repeat`. **Le prompt d'un job est une donnée sensible**, d'où une liste blanche de clés (I9).
 7. `executions.db` est le registre des tentatives (`cron/executions.py`) : table `executions` (`id`, `job_id`, `source`, `process_id`, `pid`, `process_started_at`, `status`, `handoff_pending`, `handoff_started_at`, `claimed_at`, `started_at`, `finished_at`, `error`, puis `delivery_outcome`, `scheduled_instant`, `progress_at` ajoutées par migration). Statuts `claimed`, `running`, puis un terminal immuable `completed`, `failed` ou `unknown` (élargi par `_widen_status_check` : d'autres valeurs peuvent exister). Ouverture par `hermes_cli.sqlite_util.open_db`, `synchronous_full=True`. **Non vérifié** : le mode de journal (WAL ou non), à relever en PR A3a.
 8. La CLI n'offre pas de sortie JSON repérée pour `hermes cron list`, et elle porte des sous-commandes qui agissent (`run`, `tick`, `edit`, `pause`…). `hermes cron status` « sonde le magasin » pour savoir s'il est inscriptible. Nexus ne lance donc aucune commande `hermes cron` (I8).
@@ -27,7 +27,7 @@
 **`gog` (Google).**
 
 9. `gog` v0.41.0 est installé dans `%LOCALAPPDATA%\hermes\bin\gog.exe` (l'outil de Helios) ; sa configuration est dans `%APPDATA%\gogcli\config.json`, trousseau `auto`. C'est son jeton qui couvre `calendar` et `drive.file` (INTEGRATIONS §5, §6). Le scope `calendar` permet de **lire et d'écrire**.
-10. L'aide de `gog` montre des garde-fous utiles : `--readonly` (bloque toute requête qui modifie, et fait demander des scopes en lecture seule à `auth add`), `--gmail-no-send` (bloque l'envoi), `--enable-commands-exact` (liste exacte des commandes permises), `--home` ou `GOG_HOME` (racine de configuration, de données et de jetons à part), `--client` (client OAuth nommé), `--account`, `--json --results-only`, `--no-input`, des codes de sortie (0 succès, 3 vide, 4 authentification, 5 introuvable, 6 refusé, 7 limite de débit, 8 réessayable, 10 configuration). Elle montre aussi `--access-token` et la variable `GOG_ACCESS_TOKEN`, que Nexus ne passe jamais et retire de l'environnement. Commandes de lecture de l'agenda : `calendar calendars`, `calendar events`, `calendar event`, `calendar conflicts` ; de Gmail : `gmail search`, `gmail thread …`, `gmail get`. **Non vérifié** : les options exactes de fenêtre de temps, la forme du JSON, les chemins pointés de `--enable-commands-exact`, les scopes que demande `auth add --readonly`, l'endroit où le trousseau `auto` range le jeton sous Windows.
+10. L'aide de `gog` montre des garde-fous utiles : `--readonly` (bloque toute requête qui modifie, et fait demander des scopes en lecture seule à `auth add`), `--gmail-no-send` (bloque l'envoi), `--enable-commands-exact` (liste exacte des commandes permises), `--home` ou `GOG_HOME` (racine de configuration, de données et de jetons à part), `--client` (client OAuth nommé), `--account`, `--json --results-only`, `--no-input`, des codes de sortie (0 succès, 3 vide, 4 authentification, 5 introuvable, 6 refusé, 7 limite de débit, 8 réessayable, 10 configuration). Elle montre aussi `--access-token` et la variable `GOG_ACCESS_TOKEN`, que Nexus ne passe jamais et retire de l'environnement. Commandes de lecture de l'agenda : `calendar calendars`, `calendar events`, `calendar event`, `calendar conflicts` ; de Gmail : `gmail search`, `gmail thread …`, `gmail get`. La connexion (`auth add <compte>`) choisit ses services par `--services` (par défaut `user`, **tous** les services utilisateur : Drive, Contacts, etc.) et le scope Gmail par `--gmail-scope` (`full`, `readonly`, `send`, `read-send`) ; `--client` choisit un client OAuth nommé, `auth credentials` en range les identifiants ; le trousseau se règle par `auth keyring` (`auto`, `keychain`, `file`). **Non vérifié** : les options exactes de fenêtre de temps, la forme du JSON, les chemins pointés de `--enable-commands-exact`, les scopes exacts demandés par `--services calendar --readonly`, et surtout **si `--home` isole le jeton quand le trousseau est celui de Windows** (`keychain`) : avec le trousseau `file`, il vit sous la racine ; avec `keychain`, deux racines pourraient partager une entrée.
 
 **Gmail (pages publiques de Google, lues le 2026-12-19).**
 
@@ -101,7 +101,7 @@ Chaque lot est utilisable seul (ROADMAP, règle 2) : le lot A sert dès sa fusio
 **API.** `GET /api/planning?from=<date>&days=<n>` (I7) : `from` est un jour (AAAA-MM-JJ) en Europe/Paris, aujourd'hui par défaut ; `days` de 1 à 62, 14 par défaut. Le serveur calcule la fenêtre `[from 00:00 Paris, from + days 00:00 Paris[`. Sections `tasks` et `asks` :
 
 - `due` : `due_at` dans la fenêtre, tâches ni `done` ni `dropped`.
-- `follow_up` : `follow_up_at` dans la fenêtre, tâches `blocked` seulement (un `follow_up_at` resté sur une tâche débloquée n'est pas une relance).
+- `follow_up` : `follow_up_at` dans la fenêtre, tâches ni `done` ni `dropped`, quel que soit leur statut (il se pose sur toute tâche, §0 point 2) ; l'élément porte le statut de la tâche, pour qu'une relance de blocage se distingue d'une autre.
 - `asks_due` : l'échéance des demandes `pending` adressées à `loic`.
 - `overdue` : toutes les échéances et relances passées (avant `measured_at`) de tâches ouvertes, sans borne basse.
 - Chaque élément : `kind`, instant, référence (`nx-task-<n>` ou `nx-appr-<n>`), titre ou sujet, statut, agent principal. Au plus 500 éléments, `truncated` sinon.
@@ -114,7 +114,7 @@ Chaque lot est utilisable seul (ROADMAP, règle 2) : le lot A sert dès sa fusio
 - Changements d'heure : fenêtre qui contient le 2027-03-28 (jour de 23 h) et le 2027-10-31 (jour de 25 h) ; une échéance à 02:30 heure de Paris le 2027-10-31 tombe dans ce jour, une seule fois.
 - Bornes : échéance à `from` 00:00 Paris incluse, à la fin de la fenêtre exclue ; `due_at` donné avec un autre décalage, normalisé.
 - Tâche `done` ou `dropped` avec échéance passée : ni en retard ni dans la fenêtre.
-- `follow_up_at` d'une tâche revenue en `in_progress` : absent.
+- `follow_up_at` posé par `PATCH` sur une tâche `todo` : présent, avec son statut ; sur une tâche `done` ou `dropped` : absent.
 - Échéance passée d'une heure : `overdue`, pas `due`.
 - `days=0`, `days=63`, `from` mal formé : 422 sans recopier la valeur.
 - Jeton d'agent : 403 `human_only`.
@@ -145,7 +145,7 @@ Chaque lot est utilisable seul (ROADMAP, règle 2) : le lot A sert dès sa fusio
 
 **Accès (I11).** Par `gog`, jamais par un client Google dans Nexus : le jeton reste dans le magasin de `gog`, Nexus n'en lit rien (ADR-006). Réglages : `NEXUS_GOG_BIN` (obligatoire, aucun repli sur le `PATH`), `NEXUS_GOG_HOME` (racine de `gog` dédiée à Nexus, si Loïc retient cette option, §7), `NEXUS_GOG_ACCOUNT`, `NEXUS_CALENDAR_IDS` (liste explicite d'agendas, aucun par défaut). Sans `NEXUS_GOG_BIN` ou sans agenda : section `disabled`.
 
-**Quel jeton.** C'est à Loïc de le dire (ADR-024, « tout jeton ») : soit le jeton existant de Helios (scope `calendar`, lecture et écriture, qui ferait de Nexus un nouvel utilisateur d'un jeton de Loïc), soit un jeton dédié à Nexus en lecture seule, obtenu une fois par Loïc avec `gog --home <racine de Nexus> … auth add --readonly` (§7, D-G3). Le code du lot se fait et se teste avec un faux `gog` sans attendre ; seule l'activation sur le vrai agenda attend sa réponse.
+**Quel jeton.** C'est à Loïc de le dire (ADR-024, « tout jeton ») : soit le jeton existant de Helios (scope `calendar`, lecture et écriture, qui ferait de Nexus un nouvel utilisateur d'un jeton de Loïc), soit un jeton dédié à Nexus en lecture seule, obtenu une fois par Loïc dans une racine `gog` à part, avec des services nommés (jamais le `user` par défaut, qui ouvre tous les services) : `gog --home <racine de Nexus> --client <client de Nexus> auth add <compte> --services calendar,gmail --gmail-scope readonly --readonly` (§7, D-G3 ; forme à confirmer au relevé de B1a, avec l'aide seulement). Le code du lot se fait et se teste avec un faux `gog` sans attendre ; seule l'activation sur le vrai agenda attend sa réponse.
 
 **Ligne de commande.** Chaque appel porte `--readonly`, `--no-input`, `--json`, `--results-only`, `--color never`, `--enable-commands-exact` avec les seules commandes de lecture (`calendar.calendars`, `calendar.events` ; **non vérifié** : leur écriture en chemins pointés, relevée en B1a), `--home` et `--account` si réglés ; jamais `--access-token`, `auth`, `login`, `logout`, `-y`, `--force` ni une commande d'écriture. `GOG_ACCESS_TOKEN` et toute variable `GOG_*` autre que `GOG_HOME` sont retirées de l'environnement. Délai de 20 s puis arbre tué ; sortie standard plafonnée à 4 Mio ; codes de sortie traduits en codes fixes (3 → section vide, 4 → `unavailable` `auth`, 7 → `unavailable` `rate_limited`, autres → `unavailable` `gog_error`).
 
@@ -183,7 +183,8 @@ Le lot C attend la décision de Loïc (§7). Le cadrage suppose l'option recomma
 
 - Exige `gmail.send` (connexion de Loïc). Le go est le clic de Loïc sur le texte exact et les destinataires affichés, au moment de l'envoi ; aucun envoi différé, aucune approbation ne déclenche d'envoi, aucune retentative automatique.
 - Machine d'état : `draft` → `sending` (écrit avant l'appel) → `sent`, `failed` (refus prouvé avant envoi) ou `unknown` (réponse perdue). Un brouillon n'est jamais envoyé deux fois.
-- Nexus pose son propre `Message-ID` ; la relecture cherche ce message dans les envoyés (`rfc822msgid:`). Elle conclut `sent` ou laisse `unknown` jusqu'à un geste de Loïc. 30 envois par heure au plus.
+- Nexus pose son propre `Message-ID` ; la relecture cherche ce message dans les envoyés (`rfc822msgid:`). **Non vérifié** : que `gog gmail send` laisse poser un `Message-ID` (relevé en C0, aide seulement) ; sinon la relecture se fait sur l'identifiant de message que rend l'envoi, et une réponse perdue reste `unknown` jusqu'au geste de Loïc.
+- L'envoi demande une seconde connexion de Loïc avec `--gmail-scope read-send`, sans `--readonly` (qui bloque toute requête qui modifie) ; seul le module d'envoi appelle `gog` sans `--readonly`. Elle conclut `sent` ou laisse `unknown` jusqu'à un geste de Loïc. 30 envois par heure au plus.
 - Tous les autres appels de `gog` portent `--gmail-no-send` ; un test exige que seul le module d'envoi construise une commande d'envoi.
 - Preuve réelle : lancée par le fil principal avec le go de Loïc, une réponse de Loïc à un mail qu'il s'est envoyé à lui-même ; jamais par la CI.
 
@@ -207,7 +208,7 @@ ADR-024 laisse à Loïc ses connexions et ses jetons, l'OAuth Gmail nommément. 
 |---|---|---|
 | a. `gmail.readonly` pour C1 et C2, puis `gmail.send` ajouté pour C3 **(recommandé)** | lire, trier dans Nexus, brouillons dans Nexus, puis envoyer | le tri ne se voit pas dans Gmail ; deux connexions |
 | b. `gmail.readonly` + `gmail.send` dès le départ | une seule connexion | le pouvoir d'envoyer existe avant le code qui le borne |
-| c. `gmail.compose` | brouillons dans Gmail, envoi | restreint ; envoie aussi ; ne lit pas les autres mails sans `readonly` |
+| c. `gmail.compose` | brouillons dans Gmail, envoi | restreint ; envoie aussi ; selon la description de Google (« gérer les brouillons et envoyer »), ne donne pas la lecture de la boîte, il faudrait `readonly` en plus |
 | d. `gmail.modify` | lire, archiver, étiqueter, marquer lu, envoyer | le plus large hors suppression ; à prendre seulement si Loïc veut le tri visible dans Gmail |
 | e. `gmail.metadata` | en-têtes sans corps | ne permet pas de lire un mail pour y répondre |
 | f. `https://mail.google.com/` | tout, suppression définitive comprise | écarté |
@@ -218,7 +219,7 @@ ADR-024 laisse à Loïc ses connexions et ses jetons, l'OAuth Gmail nommément. 
 
 | Option | Pour | Contre |
 |---|---|---|
-| a. Une racine `gog` dédiée à Nexus, connectée par Loïc avec `calendar.readonly` et `gmail.readonly` (`auth add --readonly`) **(recommandé)** | une seule connexion pour B et C, en lecture seule ; le jeton de Helios n'est ni réutilisé ni élargi | une connexion à faire ; scopes exacts de `--readonly` non vérifiés |
+| a. Une racine `gog` dédiée à Nexus, connectée par Loïc avec l'agenda et Gmail en lecture seule (`auth add <compte> --services calendar,gmail --gmail-scope readonly --readonly`) **(recommandé)** | une seule connexion pour B et C, en lecture seule ; le jeton de Helios n'est ni réutilisé ni élargi | une connexion à faire ; scopes exacts demandés non vérifiés (relus à la connexion, §13) |
 | b. L'agenda sur le jeton existant de Helios, Gmail à part | le lot B démarre sans connexion nouvelle | Nexus devient un nouvel utilisateur d'un jeton qui écrit (`calendar`) |
 | c. Pas d'agenda dans Nexus | — | la moitié du critère de sortie tombe |
 
@@ -226,7 +227,7 @@ ADR-024 laisse à Loïc ses connexions et ses jetons, l'OAuth Gmail nommément. 
 
 | Option | Pour | Contre |
 |---|---|---|
-| a. Loïc crée un projet Google Cloud et un client « Application de bureau » pour Nexus, **publié** (pas en « Test ») **(recommandé)** | révocable seul ; quotas séparés | quelques minutes dans la console ; avertissement « application non validée » à la connexion (scopes restreints, usage personnel) |
+| a. Loïc crée un projet Google Cloud et un client « Application de bureau » pour Nexus, **publié** (pas en « Test ») **(recommandé)** | révocable seul ; quotas séparés | quelques minutes dans la console ; **non vérifié** : qu'un client publié mais non validé par Google, avec des scopes restreints, marche pour son seul propriétaire avec un simple avertissement à la connexion (à lire dans la documentation de Google avant que Loïc le crée) |
 | b. Le client que `gog` utilise déjà pour Helios | aucune création | révocation et quotas partagés avec Helios |
 | c. L'agent le crée | — | exclu : création d'un accès au nom de Loïc (ADR-024) |
 
@@ -236,7 +237,7 @@ En « Test », un client externe reçoit des jetons qui expirent au bout de 7 jo
 
 | Option | Pour | Contre |
 |---|---|---|
-| a. Dans la racine `gog` dédiée à Nexus (`NEXUS_GOG_HOME`), rangée par `gog` (fichier ou trousseau de Windows, non vérifié), hors de `nexus.db` et des sauvegardes **(recommandé)** | Nexus ne lit jamais le jeton (ADR-006), comme le `CODEX_HOME` de Nexus | dépend de `gog` |
+| a. Dans la racine `gog` dédiée à Nexus (`NEXUS_GOG_HOME`), hors de `nexus.db` et des sauvegardes, trousseau `file` sous cette racine ou trousseau de Windows **(recommandé)** | Nexus ne lit jamais le jeton (ADR-006), comme le `CODEX_HOME` de Nexus | dépend de `gog` ; **non vérifié** : qu'avec le trousseau de Windows deux racines ne partagent pas une entrée (sinon Helios verrait le jeton de Nexus) ; relevé en B1a : `gog --home <racine> auth list` ne doit lister que le compte de Nexus |
 | b. Dans le magasin existant de `gog` (celui de Helios) | rien à créer | Helios recevrait l'accès Gmail |
 | c. Dans le coffre de Windows, lu par le serveur de Nexus | pas de processus externe | Nexus tiendrait un jeton durable en mémoire : exception à ADR-006, à décider explicitement |
 | d. Dans `nexus.db` ou un fichier de `NEXUS_DATA_DIR` copié par les sauvegardes | — | exclu (ADR-006) |
@@ -251,7 +252,7 @@ En « Test », un client externe reçoit des jetons qui expirent au bout de 7 jo
 | C1 | `0013_mail_triage`, réversible | références de fils, état de tri, échéances |
 | C2 | `0014_mail_drafts`, réversible | texte des brouillons, masqué |
 
-Chaque migration a son test de montée et de descente (motif des tests de migration existants) ; `tasks` ne change pas. DATA-MODEL §2.12 (`MailThread`, `CalendarEvent`, `CronJob`) est amendé : ces entités ne sont **pas** indexées dans `nexus.db`, elles sont lues à la demande.
+Chaque migration a son test de montée et de descente (motif des tests de migration existants) ; `tasks` ne change pas. I5 contredit trois passages existants, qui **seront amendés** par la PR qui livre chaque source (A3a pour `CronJob`, B1a pour `CalendarEvent`, C1a pour `MailThread`) : DATA-MODEL §2.12 (« entités externes indexées » : elles seront lues à la demande, pas indexées), DATA-MODEL §6 (« Mails : lit, indexe ») et ARCHITECTURE §3.3 (index des données externes).
 
 ## 9. Invariants de sécurité (à tester dans chaque lot)
 
@@ -281,13 +282,13 @@ Chaque PR part de `master` à jour, sur sa branche, et ne dépend d'aucune PR ou
 | A1b | `feat/260-inbox-vue` | vue Inbox, navigation, `AskCard` réutilisé, e2e | non | VIEWS §4 |
 | A2a | `feat/260-planning-api` | `GET /api/planning` (tâches, demandes), fenêtre en Europe/Paris | non | VIEWS §5 |
 | A2b | `feat/260-planning-vue` | vue Planning, e2e | non | VIEWS §5 |
-| A3a | `feat/260-cron-hermes-lecture` | relevé A3a, réglage, lecteurs de `jobs.json` et `executions.db`, section `cron` | **oui** (base vivante d'un autre outil, données sensibles) | INTEGRATIONS §4, SECURITY §2, ARCHITECTURE §3.2 |
+| A3a | `feat/260-cron-hermes-lecture` | relevé A3a, réglage, lecteurs de `jobs.json` et `executions.db`, section `cron` | **oui** (base vivante d'un autre outil, données sensibles) | INTEGRATIONS §4, SECURITY §2, ARCHITECTURE §3.2, §3.3, DATA-MODEL §2.12 |
 | A3b | `feat/260-planning-cron-vue` | jobs cron dans Planning | non | VIEWS §5 |
-| B1a | `feat/260-agenda-lecture` | relevé de `gog` (aide seulement), client `gog`, réglages, sections `calendar` | **oui** (processus externe, jeton) | INTEGRATIONS §6, SECURITY §2, §4 |
+| B1a | `feat/260-agenda-lecture` | relevé de `gog` (aide seulement), client `gog`, réglages, sections `calendar` | **oui** (processus externe, jeton) | INTEGRATIONS §6, SECURITY §2, §4, DATA-MODEL §2.12 |
 | B1b | `feat/260-agenda-vue` | agenda dans Planning, invitations et conflits dans l'Inbox | non | VIEWS §4, §5 |
 | B2 | `feat/260-agenda-reponse` | *sous condition* : répondre à une invitation, validé, relu | **oui** | SECURITY §4 |
 | C0 | `docs/260-acces-gmail` | décision de Loïc consignée (addendum à ADR-028), relevé de `gog gmail` après sa connexion | — | DECISIONS, INTEGRATIONS §5 |
-| C1a | `feat/260-mail-lecture` | lecture des fils, minimisation | **oui** (données sensibles, jeton) | INTEGRATIONS §5, SECURITY §2 |
+| C1a | `feat/260-mail-lecture` | lecture des fils, minimisation | **oui** (données sensibles, jeton) | INTEGRATIONS §5, SECURITY §2, DATA-MODEL §2.12, §6 |
 | C1b | `feat/260-mail-tri` | migration `0013_mail_triage`, tri, tâche née d'un mail | **oui** (migration) | DATA-MODEL |
 | C1c | `feat/260-mail-vue` | mails dans l'Inbox et le Planning | non | VIEWS §4 |
 | C2a | `feat/260-mail-brouillons` | migration `0014_mail_drafts`, API, confirmation de masquage | **oui** (migration, invariant) | DATA-MODEL, SECURITY |
@@ -325,9 +326,10 @@ Compte : 1 PR de cadrage, 6 pour le lot A, 2 pour le lot B (plus 1 sous conditio
 1. **A3a** : si `jobs.json` n'a pas les clés de la liste blanche, si sa forme varie d'un job à l'autre au point de ne pas savoir lire `next_run_at`, ou si `executions.db` n'a pas les colonnes lues : la PR s'arrête, notée dans l'issue, aucune clé n'est ajoutée sans relevé.
 2. **A3a** : si la lecture en `mode=ro` change `executions.db` ou son `-wal` (test sous écrivain), le cron se lit sans `executions.db` (jobs seulement) ou le lot s'arrête.
 3. **B1a** : si `gog` n'a pas de commande de lecture d'événements en JSON, si `--readonly` ou `--enable-commands-exact` ne bloquent pas une commande d'écriture (vérifié avec le faux `gog` et l'aide seulement, puis à la première lecture réelle), on s'arrête avant l'activation.
-4. **C0** : sans réponse de Loïc sur D-G1 à D-G5, aucun code du lot C n'est écrit au-delà de ce cadrage.
-5. **C1a** : si le scope obtenu dépasse celui que Loïc a choisi (relu à la connexion), Nexus n'est pas branché et Loïc refait la connexion.
-6. **C3a** : si la relecture par `rfc822msgid:` ne retrouve pas un message envoyé lors de la preuve réelle, l'envoi reste désactivé et `unknown` ne se résout que par Loïc.
+4. **B1a** : si le jeton qu'utilisera Nexus a un scope plus large que celui que Loïc a choisi (services autres que l'agenda et Gmail, agenda ou Gmail en écriture alors que la lecture seule était choisie, relus par `gog --home <racine> auth list` à la connexion), Nexus n'est pas branché et Loïc refait la connexion. Si `gog --home <racine> auth list` montre aussi le compte de Helios (trousseau partagé), on s'arrête : D-G5 est rouvert.
+5. **C0** : sans réponse de Loïc sur D-G1 à D-G5, aucun code du lot C n'est écrit au-delà de ce cadrage.
+6. **C1a** : si le scope obtenu dépasse celui que Loïc a choisi (relu à la connexion), Nexus n'est pas branché et Loïc refait la connexion.
+7. **C3a** : si la relecture par `rfc822msgid:` ne retrouve pas un message envoyé lors de la preuve réelle, l'envoi reste désactivé et `unknown` ne se résout que par Loïc.
 
 ## 14. Fichiers et tailles
 
@@ -347,6 +349,6 @@ Le lot A ne demande rien. Pour la suite, cinq réponses courtes suffisent ; chaq
 2. **Scope Gmail** : lecture seule d'abord (`gmail.readonly`), puis l'envoi (`gmail.send`) quand l'envoi validé est prêt ? Ou veux-tu que le tri se voie dans Gmail (`gmail.modify`, plus large) ?
 3. **Agenda** : on l'inclut dans la même connexion dédiée à Nexus, en lecture seule (`calendar.readonly`) ? Ou Nexus peut-il lire ton agenda par le jeton `gog` actuel de Helios (qui peut aussi écrire) en attendant ?
 4. **Client OAuth** : tu crées un client « Application de bureau » pour Nexus dans ta console Google, publié (pas en « Test », sinon le jeton expire au bout de 7 jours) ? Ou on réutilise celui de `gog` ?
-5. **Jeton** : il vit dans une racine `gog` à part, réservée à Nexus, où tu te connectes une fois (`gog --home … login … --readonly`) ; Nexus ne le lit jamais. D'accord ?
+5. **Jeton** : il vit dans une racine `gog` à part, réservée à Nexus, où tu te connectes une fois (`gog --home <racine> --client <client> auth add <compte> --services calendar,gmail --gmail-scope readonly --readonly`, forme exacte donnée au moment voulu) ; Nexus ne le lit jamais. D'accord ?
 
 Et une question annexe : veux-tu pouvoir répondre aux invitations depuis Nexus (B2), ce qui demande un jeton qui écrit dans l'agenda ?
