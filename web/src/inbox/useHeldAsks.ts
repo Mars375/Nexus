@@ -54,10 +54,14 @@ export function useHeldAsks(asks: InboxAsks | undefined, dataUpdatedAt: number, 
     const last = seen.current.get(ref)!
     if (!readable) return { ask: last, held: true, holdNote: SECTION_UNREAD }
     const lapsed = expiredByRef.get(ref)
-    if (lapsed) return { ask: lapsed, held: true }
+    if (lapsed) {
+      seen.current.set(ref, lapsed) // keep the newest known state for a later unreadable section
+      return { ask: lapsed, held: true }
+    }
     const read = readOf.get(ref)
     if (read?.data) {
       const ask = { ...last, approval: read.data }
+      seen.current.set(ref, ask)
       return read.isError ? { ask, held: true, holdNote: NOT_REREAD } : { ask, held: true }
     }
     return { ask: last, held: true, holdNote: read?.isError ? UNREADABLE : READING }

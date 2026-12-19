@@ -5,7 +5,7 @@ import { Provenance } from '@/Provenance'
 import { Button } from '@/ui'
 import { useNow } from '@/useNow'
 import { AskCard } from '@/now/AskCard'
-import { useAskDrafts, type AskDraft } from '@/now/askDrafts'
+import { EMPTY_DRAFT, hasDraft, useAskDrafts, type AskDraft } from '@/now/askDrafts'
 import { AGE_TICK_MS } from '@/now/model'
 import { useInbox } from './queries'
 import { useHeldAsks } from './useHeldAsks'
@@ -91,7 +91,7 @@ export function InboxView() {
         onOutcome={(_ref, result) => outcome(ask, result)} />
       {held && ask.approval && (
         <Button variant="ghost" className="-mt-1 mb-1.5 px-1.5 py-0.5 text-xs" onClick={() => clear(ask.approval!.ref)}>
-          Retirer de la liste{drafts.drafts[ask.approval.ref] ? ' (le brouillon est effacé)' : ''}
+          Retirer de la liste{hasDraft(drafts.drafts[ask.approval.ref] ?? EMPTY_DRAFT) ? ' (le brouillon est effacé)' : ''}
         </Button>
       )}
     </div>
