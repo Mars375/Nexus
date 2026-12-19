@@ -118,3 +118,14 @@ def check_inbox(actor: str) -> None:
             "human_only",
             "inbox : réservée aux humains (demandes adressées à Loïc, puis mails et agenda)",
         )
+
+
+def check_planning(actor: str) -> None:
+    """The Planning gathers what comes for Loïc: humans only (ADR-028, I2), checked by the router
+    before any validation or read, like `check_inbox`. In lot A it hides nothing (agents read
+    tasks and asks elsewhere): it keeps the rule fixed for when the calendar and mail arrive."""
+    if actor not in HUMANS:
+        raise Forbidden(
+            "human_only",
+            "planning : réservé aux humains (tâches et demandes, puis agenda et mails)",
+        )

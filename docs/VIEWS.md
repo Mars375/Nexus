@@ -85,6 +85,12 @@ Le tableau de tâches de Nexus, lisible par Loïc **et** par les agents.
 - Jobs cron : dernier run, prochain run, échecs, `unknown` ;
 - Rappels : ce qui sera relancé, quand.
 
+**API (Phase 4, PR A2a, ADR-028)** : `GET /api/planning?from=AAAA-MM-JJ&days=n`, réservée aux humains (403 `human_only` pour un agent, avant toute validation ou lecture), `Cache-Control: no-store`. La fenêtre se compte en jours de Paris : `[from 00:00, from + days 00:00[`, `from` par défaut le jour de Paris de l'instant mesuré (entre 2000-01-01 et 2999-12-31), `days` de 1 à 62, 14 par défaut ; un jour fait 23 h ou 25 h aux changements d'heure. Un `from` ou un `days` invalide donne 422 sans recopier la valeur. Comme l'Inbox, chaque clé de premier niveau est une section, lue dans une même transaction et au même instant : `tasks` et `asks` aujourd'hui (`cron`, `calendar` puis `mail` s'ajouteront). Chaque section porte `source`, `measured_at`, `state`, `code`, `window` (`from`, `days`, `start`, `end`), `items`, `total` et `truncated` ; une erreur de base la rend `unknown` (`db_busy`, `db_error`) sans empêcher les autres de répondre.
+
+- `tasks` : les échéances (`due`) et relances (`follow_up`) des tâches ni `done` ni `dropped`, quel que soit leur statut (une tâche aux deux dates donne deux éléments). Un instant à partir de l'instant mesuré et dans la fenêtre va dans `items` ; un instant passé va dans `overdue` (« En retard »), sans borne basse et quelle que soit la fenêtre, avec `overdue_total` et `overdue_truncated`. Nexus ne relance rien : une relance listée est « prévue ».
+- `asks` : l'échéance (`ask_due`) des demandes qui attendent le lecteur (celles de l'Inbox), dans la fenêtre et encore en attente à l'instant mesuré ; une demande sans échéance ou expirée reste dans l'Inbox.
+- Élément, de forme fixe : `kind`, `at` (instant avec fuseau), `day` (son jour de Paris), `ref` (`nx-task-<n>` ou `nx-appr-<n>`), `title` (titre de la tâche ou sujet de la demande), `status` (celui de la tâche, `pending` pour une demande), `agent` (agent principal ou auteur de la demande). Rien d'autre (ni objectif, ni prochaine action, ni corps). Ordre des instants, puis du genre, puis du numéro ; au plus 500 éléments par liste, `total` avant la coupe. Fenêtre vide : `state: "ok"`, listes vides, `total: 0`.
+
 ## 6. Code — « Où en sont les chantiers de code ? »
 
 - Repos, branches, worktrees (dont Orca) ;
