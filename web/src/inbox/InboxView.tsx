@@ -48,13 +48,14 @@ export function InboxView() {
 
   const rowKeys = rows.map((r) => r.ask.event).join(' ')
   useEffect(() => {
+    const wantStatus = refocusStatus.current
+    refocusStatus.current = false // consumed now: a later, unrelated removal must not reuse a stale request
     const gone = lastFocus.current
     if (!gone || gone.isConnected) return
     lastFocus.current = null
     const active = document.activeElement
     if (active !== null && active !== document.body) return // the focus is elsewhere: never steal it
-    const target = refocusStatus.current && said ? statusRef.current : headingRef.current
-    refocusStatus.current = false
+    const target = wantStatus && said ? statusRef.current : headingRef.current
     target?.focus()
   }, [rowKeys, said])
 
