@@ -1,7 +1,7 @@
 # Phase 4 : Inbox et planning (cadrage et lots)
 
 - Phase 4 (ROADMAP, « Inbox et planning »), ouverte le 2026-12-19 à la demande de Loïc (« Lance la phase 4 »). Issue #260. ADR-028 consigne ce cadrage.
-- **Statut des choix (I1 à I20, §12)** : proposés par l'agent et rédigés par un subagent, **à confirmer par le fil principal** sous la délégation totale de Loïc du 2026-11-25 (ADR-024, qui réserve la délégation au fil principal). Quand un choix touche aux données de Loïc, l'option retenue est la plus restreinte et la plus réversible : lecture seule d'abord, périmètre minimal.
+- **Statut des choix (I1 à I20, §12)** : rédigés par un subagent, **confirmés par le fil principal le 2026-12-19** sous la délégation totale de Loïc du 2026-11-25 (ADR-024, qui réserve la délégation au fil principal). Quand un choix touche aux données de Loïc, l'option retenue est la plus restreinte et la plus réversible : lecture seule d'abord, périmètre minimal.
 - **Ce qui reste à Loïc (ADR-024)** : l'accès Gmail (compte, scope, client OAuth, emplacement du jeton) et tout usage d'un de ses jetons Google par Nexus, celui de l'agenda compris (§7, §15). Ce document propose des options et une recommandation, il ne les choisit pas.
 - `CONTEXT.md` est absent à la racine du dépôt. Les décisions viennent de `DECISIONS.md` (ADR-005, -006, -012, -016, -019, -020, -024, -025, -027).
 - Lectures faites pour ce cadrage, **en lecture seule** : la documentation de Nexus et son code (`approvals/`, `now.py`, `tasks/`, `permissions.py`, `web/src/App.tsx`, `web/src/now/`) ; dans `%LOCALAPPDATA%\hermes`, les **noms** du dossier et de `cron\` seulement ; le code et la documentation de Hermes Agent installé (`hermes-agent/cron/jobs.py`, `cron/executions.py`, `apps/docs/content/en/user-guide/features/cron.md`, `hermes_cli/cron.py`) ; l'aide de `gog` (`gog --help`, `gog calendar --help`, `gog gmail --help`, aucune commande qui lise un compte) ; les pages publiques de Google sur les scopes Gmail et l'expiration des jetons OAuth. **Rien d'autre n'a été ouvert ni lancé** : ni `jobs.json`, ni `executions.db`, ni la configuration de `gog`, ni un compte Google. Ce que le code n'établit pas est marqué **non vérifié**, avec la PR qui le relève.
@@ -298,7 +298,7 @@ Chaque PR part de `master` à jour, sur sa branche, et ne dépend d'aucune PR ou
 
 Compte : 1 PR de cadrage, 6 pour le lot A, 2 pour le lot B (plus 1 sous condition), 8 pour le lot C. Les lots B et C peuvent ouvrir une issue chacun, liée à #260.
 
-## 12. Choix proposés (à confirmer par le fil principal sous ADR-024)
+## 12. Choix de l'agent (confirmés par le fil principal le 2026-12-19 sous ADR-024)
 
 - **I1** : ordre A → B → C. Raison : la valeur arrive sans accès externe ; chaque accès s'ajoute après une décision.
 - **I2** : `/api/inbox` et `/api/planning` réservées aux humains dès le lot A, `no-store`. Raison : elles porteront mails et agenda ; une règle qui ne change pas.

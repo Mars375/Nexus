@@ -120,7 +120,7 @@ Le noyau est déjà utilisé au quotidien ; les dernières fusions dessinent un 
 
 **Critère de sortie :** une semaine de mails et d'agenda traitée depuis Nexus.
 
-**Avancement :** cadrage `docs/superpowers/specs/2026-12-19-phase4-inbox-planning-design.md` et ADR-028 (proposé, à confirmer par le fil principal), issue #260. Trois lots, dans cet ordre : A sans accès externe (Inbox des questions et validations d'agents, Planning des échéances et relances, jobs cron de Hermes en lecture ; 6 PR) ; B l'agenda Google en lecture par `gog` (2 PR, plus une sous condition pour répondre aux invitations) ; C Gmail (lecture et tri, brouillons, envoi validé ; 8 PR). L'accès Gmail (compte, scope, agenda dans la même connexion, client OAuth, emplacement du jeton) revient à Loïc (ADR-024) : questions groupées au §15 du cadrage. Le lot A n'attend rien.
+**Avancement :** cadrage `docs/superpowers/specs/2026-12-19-phase4-inbox-planning-design.md` et ADR-028 (accepté par le fil principal le 2026-12-19 ; l'accès Gmail reste à Loïc), issue #260. Trois lots, dans cet ordre : A sans accès externe (Inbox des questions et validations d'agents, Planning des échéances et relances, jobs cron de Hermes en lecture ; 6 PR) ; B l'agenda Google en lecture par `gog` (2 PR, plus une sous condition pour répondre aux invitations) ; C Gmail (lecture et tri, brouillons, envoi validé ; 8 PR). L'accès Gmail (compte, scope, agenda dans la même connexion, client OAuth, emplacement du jeton) revient à Loïc (ADR-024) : questions groupées au §15 du cadrage. Le lot A n'attend rien.
 
 ## Phase 5 — Code et système
 
