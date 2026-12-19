@@ -6,6 +6,7 @@ import { age, formatDateTime, until } from '@/format'
 import { Button, inputClass } from '@/ui'
 import { EMPTY_DRAFT, hasDraft, type AskDraft } from './askDrafts'
 import { displayName } from './model'
+import { inboxKey } from '@/inbox/queries'
 import { nowKey } from './queries'
 
 /** Same limits as the server (EVENT-PROTOCOL §6 ter). */
@@ -28,10 +29,14 @@ type Props = {
   onDraft: (ref: string, change: Partial<AskDraft>) => void
   /** Drops the draft of an approval: after a successful send, or when Loïc discards it. */
   onSent: (ref: string) => void
+  /** Told before the views are read again: a failed send (the Inbox keeps the card), or a send recorded. */
+  onOutcome?: (ref: string, outcome: 'failed' | 'sent') => void
+  /** Set by a view that holds a card whose ask left its list: the form stays read only, this text says why. */
+  holdNote?: string
 }
 
 /** One request received by Loïc: state, detail on demand, and the form to answer it while it waits. */
-export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent }: Props) {
+export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent, onOutcome, holdNote }: Props) {
   const client = useQueryClient()
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -52,7 +57,10 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
   const choiceRequired = !isQuestion && entries.length >= 2
   const stale = approval !== null && !pending && hasDraft(draft) && !sent
   const formShown = approval !== null && !sent && (pending || stale)
-  const editable = pending && !sending
+  const editable = pending && !sending && holdNote === undefined
+
+  // Maintenant and the Inbox show the same asks (ADR-028 I6): both are read again.
+  const reread = () => Promise.all([client.invalidateQueries({ queryKey: nowKey }), client.invalidateQueries({ queryKey: inboxKey })])
 
   async function send(run: () => Promise<unknown>) {
     if (inFlight.current || !approval) return
@@ -62,16 +70,18 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
     setUnsure(false)
     try {
       await run()
-      // Stay "sending" until Maintenant has been read again: the form never reopens on the old state.
-      await client.invalidateQueries({ queryKey: nowKey })
+      // Stay "sending" until the views have been read again: the form never reopens on the old state.
+      await reread()
       setSent(true)
+      onOutcome?.(approval.ref, 'sent')
       onSent(approval.ref)
     } catch (e) {
       setError(errorText(e))
       // No answer from the server (timeout, network): the request may have been recorded.
       setUnsure(!(e instanceof ApiError))
+      onOutcome?.(approval.ref, 'failed')
       // Whatever went wrong, read the ask again: its real state is the only source of truth.
-      await client.invalidateQueries({ queryKey: nowKey })
+      await reread()
     } finally {
       inFlight.current = false
       setSending(false)
@@ -125,7 +135,7 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
       {/* Always mounted, so a change of its text is announced (sending, sent, treated elsewhere). */}
       <p ref={statusRef} tabIndex={-1} aria-live="polite"
         className={clsx('m-0 text-xs', (stale || sent) && 'mt-1.5', stale && 'border border-attention bg-attention-soft px-2 py-1 text-ink [overflow-wrap:anywhere]', !stale && 'text-muted')}>
-        {sending ? 'Envoi…' : sent ? (isQuestion ? 'Réponse envoyée.' : 'Décision envoyée.') : stale ? staleText(approval, isQuestion, unsure) : ''}
+        {sending ? 'Envoi…' : holdNote !== undefined && !stale ? holdNote : sent ? (isQuestion ? 'Réponse envoyée.' : 'Décision envoyée.') : stale ? staleText(approval, isQuestion, unsure) : ''}
       </p>
       {open && (
         <div id={`${id}-detail`} className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-2.5">
