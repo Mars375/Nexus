@@ -33,6 +33,8 @@ export function useHeldApprovals(refs: readonly string[]) {
     queries: refs.map((ref) => ({
       queryKey: [...inboxKey, 'approval', ref],
       queryFn: ({ signal }: { signal: AbortSignal }) => inboxApi.approval(ref, signal),
+      // Re-read like the list: a card whose state could not be read mends itself.
+      refetchInterval: REFRESH_MS.inbox,
       ...local,
     })),
   })

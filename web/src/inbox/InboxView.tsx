@@ -5,7 +5,7 @@ import { Provenance } from '@/Provenance'
 import { Button } from '@/ui'
 import { useNow } from '@/useNow'
 import { AskCard } from '@/now/AskCard'
-import { useAskDrafts } from '@/now/askDrafts'
+import { useAskDrafts, type AskDraft } from '@/now/askDrafts'
 import { AGE_TICK_MS } from '@/now/model'
 import { useInbox } from './queries'
 import { useHeldAsks } from './useHeldAsks'
@@ -61,14 +61,14 @@ export function InboxView() {
   const outcome = (ask: NowAsk, result: 'sending' | 'failed' | 'sent') => {
     const ref = ask.approval?.ref
     if (!ref) return
-    if (result !== 'sent') return pin(ref)
+    if (result !== 'sent') return pin(ref, result === 'sending')
     unpin(ref)
     refocusStatus.current = true
     setSaid(`${ask.kind === 'question' ? 'Réponse envoyée' : 'Décision envoyée'} : « ${ask.subject} ».`)
   }
-  const clear = (ref: string) => {
+  const clear = (ref: string, sent?: AskDraft) => {
     unpin(ref)
-    drafts.clear(ref)
+    drafts.clear(ref, sent)
   }
 
   if (!inbox.data) {
@@ -80,6 +80,8 @@ export function InboxView() {
   }
 
   const stateText = asks ? sectionStateText(asks.state, asks.code, 'les demandes') : null
+  // The expired asks held in the main list are not counted twice, nor shown in an empty group.
+  const expiredLeft = asks ? Math.max(0, asks.expired_total - (asks.expired.length - expired.length)) : 0
   // One wrapper per row, always: a row that becomes held keeps the same card instance (its error, its open detail).
   const card = (ask: NowAsk, held = false, holdNote?: string) => (
     <div key={ask.event}>
@@ -112,23 +114,23 @@ export function InboxView() {
               <Heading headingRef={headingRef}>
                 {LIST_TITLE}{asks.state === 'ok' && asks.total > 0 ? ` ${asks.total}` : ''}
               </Heading>
-              {stateText !== null ? (
+              {stateText !== null && (
                 <p className={clsx('m-0 text-xs', asks.state === 'unknown' ? 'text-unknown' : 'text-muted')}>{stateText}</p>
-              ) : rows.length === 0 ? (
-                <p className="m-0 text-muted">Rien n'attend de réponse.</p>
-              ) : (
-                rows.map((r) => card(r.ask, r.held, r.holdNote))
               )}
+              {stateText === null && rows.length === 0 && <p className="m-0 text-muted">Rien n'attend de réponse.</p>}
+              {/* Always the same place, so a card keeps its state across reads; held rows survive a section
+                  that cannot be read (their draft or 409 is not dropped). */}
+              <div>{rows.map((r) => card(r.ask, r.held, r.holdNote))}</div>
               {stateText === null && <More shown={asks.items.length} total={asks.total} />}
             </section>
-            {stateText === null && expired.length + asks.expired_total > 0 && (
+            {stateText === null && expiredLeft > 0 && (
               <details className="border-t border-line pt-3">
                 <summary className="cursor-pointer select-none font-orbital-display text-xs font-semibold uppercase tracking-[0.22em] text-muted hover:text-ink">
-                  Expirées ({asks.expired_total})
+                  Expirées ({expiredLeft})
                 </summary>
                 <p className="m-0 my-1.5 text-xs text-muted">Leur échéance est passée : l'agent n'attend plus de réponse, il doit redemander.</p>
                 {expired.map((a) => card(a))}
-                <More shown={asks.expired.length} total={asks.expired_total} />
+                <More shown={expired.length} total={expiredLeft} />
               </details>
             )}
           </>

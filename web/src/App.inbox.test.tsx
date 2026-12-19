@@ -49,6 +49,12 @@ test('le compteur lit ?limit=1 et affiche total, depuis n\'importe quelle vue', 
   expect(reads).toContain('/api/inbox?limit=1')
 })
 
+test('C1 : pendant la première lecture du compteur, « ? » et non rien', async () => {
+  renderApp('#/travail', () => new Promise<Response>(() => {}) as unknown as Response)
+  expect(inboxLink()).toHaveAccessibleName('Inbox, nombre de demandes inconnu')
+  expect(inboxLink()).toHaveTextContent('?')
+})
+
 test('rien en attente : aucun nombre', async () => {
   const reads = renderApp('#/travail', () => Response.json({ asks: section() }))
   await waitFor(() => expect(reads).toContain('/api/inbox?limit=1'))

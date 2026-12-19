@@ -11,7 +11,8 @@ export const hasDraft = (d: AskDraft): boolean => d.text.trim() !== '' || d.note
 export type AskDrafts = {
   drafts: Readonly<Record<string, AskDraft>>
   patch: (ref: string, change: Partial<AskDraft>) => void
-  clear: (ref: string) => void
+  /** Drops a draft; with `sent`, only if it still is what was sent (a newer typing, in either view, stays). */
+  clear: (ref: string, sent?: AskDraft) => void
 }
 
 function useDraftState(): AskDrafts {
@@ -19,8 +20,10 @@ function useDraftState(): AskDrafts {
   const patch = useCallback((ref: string, change: Partial<AskDraft>) => {
     setDrafts((all) => ({ ...all, [ref]: { ...(all[ref] ?? EMPTY_DRAFT), ...change } }))
   }, [])
-  const clear = useCallback((ref: string) => {
+  const clear = useCallback((ref: string, sent?: AskDraft) => {
     setDrafts((all) => {
+      const now = all[ref]
+      if (sent && now && (now.text !== sent.text || now.note !== sent.note || now.choice !== sent.choice)) return all
       const { [ref]: _gone, ...rest } = all
       return rest
     })
