@@ -61,6 +61,18 @@ describe('createLiveBatcher', () => {
     }
   })
 
+  test('un événement relit l\'Inbox (demandes reçues ou tranchées), un changement de tâche non', () => {
+    const { client, invalidate } = spyClient()
+    const batcher = createLiveBatcher(client)
+    batcher.push({ type: 'event', event: 'e1', task: null, kind: 'question', cursor: CURSOR })
+    vi.advanceTimersByTime(LIVE_BATCH_MS)
+    expect(count(invalidate, { queryKey: ['inbox'] })).toBe(1)
+    invalidate.mockClear()
+    batcher.push(task('nx-task-1'))
+    vi.advanceTimersByTime(LIVE_BATCH_MS)
+    expect(count(invalidate, { queryKey: ['inbox'] })).toBe(0)
+  })
+
   test('deux changements de la même tâche relisent [tasks, id] une fois', () => {
     const { client, invalidate } = spyClient()
     const batcher = createLiveBatcher(client)
@@ -188,9 +200,10 @@ describe('createLiveBatcher', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['now'] })
     })
 
-    test('un événement sans tâche relit seulement les événements et Maintenant', () => {
+    test('un événement sans tâche relit seulement les événements, Maintenant et l\'Inbox', () => {
       const invalidate = run([{ type: 'event', event: 'nx-evt-9', task: null, kind: 'unknown', cursor: CURSOR }])
-      expect(invalidate).toHaveBeenCalledTimes(2)
+      expect(invalidate).toHaveBeenCalledTimes(3)
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['inbox'] })
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['events'] })
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['now'] })
       expect(filters(invalidate).some((f) => f.includes('"tasks"'))).toBe(false)

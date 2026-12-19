@@ -7,16 +7,20 @@ import { conversationsKey } from './conversations/queries'
 import { isConversationsHash, parseConversationsHash } from './conversations/route'
 import { clearToken, onUnlockedElsewhere, takeFocusToRestore, useAuth } from './auth'
 import { HealthStatus } from './HealthStatus'
+import { InboxNavLabel } from './inbox/InboxNavLabel'
+import { InboxView } from './inbox/InboxView'
 import { LockScreen } from './LockScreen'
 import { useLiveUpdates } from './liveUpdates'
+import { AskDraftsProvider } from './now/askDrafts'
 import { NowView } from './now/NowView'
 import { WorkView } from './tasks/WorkView'
 import { Button } from './ui'
 
-type View = 'maintenant' | 'travail' | 'conversations'
+type View = 'maintenant' | 'inbox' | 'travail' | 'conversations'
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'maintenant', label: 'Maintenant' },
+  { id: 'inbox', label: 'Inbox' },
   { id: 'travail', label: 'Travail' },
   { id: 'conversations', label: 'Conversations' },
 ]
@@ -24,6 +28,7 @@ const VIEWS: { id: View; label: string }[] = [
 function currentView(): View {
   const hash = window.location.hash
   if (isConversationsHash(hash)) return 'conversations'
+  if (hash === '#/inbox') return 'inbox'
   return hash === '#/travail' || hash.startsWith('#/travail/') ? 'travail' : 'maintenant'
 }
 
@@ -93,7 +98,7 @@ export default function App() {
                 {view === id && (
                   <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-accent" />
                 )}
-                {label}
+                {id === 'inbox' ? <InboxNavLabel label={label} /> : label}
               </a>
             ))}
             {hasToken && (
@@ -112,13 +117,18 @@ export default function App() {
             )}
           </nav>
           <main ref={mainRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
+            {/* Maintenant and the Inbox share the drafts of the asks (ADR-028 I6): held here, above both. */}
+            <AskDraftsProvider>
             {view === 'travail' ? (
               <WorkView openTask={open} />
             ) : view === 'conversations' ? (
               <ConversationsView route={conversation} />
+            ) : view === 'inbox' ? (
+              <InboxView />
             ) : (
               <NowView />
             )}
+            </AskDraftsProvider>
           </main>
         </div>
         <HealthStatus live={live} />

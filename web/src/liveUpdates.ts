@@ -5,6 +5,7 @@ import { getAuthState, subscribe } from './auth'
 import { connectLive, type LiveMessage, type LiveState } from './live'
 import { tasksKey } from './tasks/queries'
 import { nowKey } from './now/queries'
+import { inboxKey } from './inbox/queries'
 
 type InvalidateFilters = { queryKey: readonly unknown[]; exact?: boolean }
 /** What a message asks to refetch: `'all'` absorbs every other request. */
@@ -35,6 +36,8 @@ function invalidationsFor(message: LiveMessage): Invalidation[] {
         { queryKey: ['events'] },
         ...(message.task ? [{ queryKey: ['tasks', message.task] }] : []),
         { queryKey: nowKey },
+        // An ask received, answered or decided is an event: the Inbox and its counter re-read.
+        { queryKey: inboxKey },
       ]
     case 'resync':
       return ['all']

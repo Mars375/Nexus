@@ -6,6 +6,7 @@ import { age, formatDateTime, until } from '@/format'
 import { Button, inputClass } from '@/ui'
 import { EMPTY_DRAFT, hasDraft, type AskDraft } from './askDrafts'
 import { displayName } from './model'
+import { inboxKey } from '@/inbox/queries'
 import { nowKey } from './queries'
 
 /** Same limits as the server (EVENT-PROTOCOL §6 ter). */
@@ -26,12 +27,16 @@ type Props = {
   fresh: boolean
   draft: AskDraft | undefined
   onDraft: (ref: string, change: Partial<AskDraft>) => void
-  /** Drops the draft of an approval: after a successful send, or when Loïc discards it. */
-  onSent: (ref: string) => void
+  /** Drops the draft of an approval: after a successful send (with the draft sent), or when Loïc discards it. */
+  onSent: (ref: string, sent?: AskDraft) => void
+  /** Told when a send starts, and before the views are read again: failed (the Inbox keeps the card) or recorded. */
+  onOutcome?: (ref: string, outcome: 'sending' | 'failed' | 'sent') => void
+  /** Set by a view that holds a card whose ask left its list: the form stays read only, this text says why. */
+  holdNote?: string
 }
 
 /** One request received by Loïc: state, detail on demand, and the form to answer it while it waits. */
-export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent }: Props) {
+export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent, onOutcome, holdNote }: Props) {
   const client = useQueryClient()
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -42,6 +47,7 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
   const [unsure, setUnsure] = useState(false)
   const alertRef = useRef<HTMLParagraphElement>(null)
   const statusRef = useRef<HTMLParagraphElement>(null)
+  const articleRef = useRef<HTMLElement>(null)
   const inFlight = useRef(false) // two clicks in the same tick must send one request
 
   const approval = ask.approval
@@ -52,26 +58,33 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
   const choiceRequired = !isQuestion && entries.length >= 2
   const stale = approval !== null && !pending && hasDraft(draft) && !sent
   const formShown = approval !== null && !sent && (pending || stale)
-  const editable = pending && !sending
+  const editable = pending && !sending && holdNote === undefined
+
+  // Maintenant and the Inbox show the same asks (ADR-028 I6): both are read again.
+  const reread = () => Promise.all([client.invalidateQueries({ queryKey: nowKey }), client.invalidateQueries({ queryKey: inboxKey })])
 
   async function send(run: () => Promise<unknown>) {
     if (inFlight.current || !approval) return
     inFlight.current = true
+    const sentDraft = draft // Maintenant and the Inbox share drafts: only this one may be cleared afterwards
+    onOutcome?.(approval.ref, 'sending')
     setSending(true)
     setError(null)
     setUnsure(false)
     try {
       await run()
-      // Stay "sending" until Maintenant has been read again: the form never reopens on the old state.
-      await client.invalidateQueries({ queryKey: nowKey })
+      // Stay "sending" until the views have been read again: the form never reopens on the old state.
+      await reread()
       setSent(true)
-      onSent(approval.ref)
+      onOutcome?.(approval.ref, 'sent')
+      onSent(approval.ref, sentDraft)
     } catch (e) {
       setError(errorText(e))
       // No answer from the server (timeout, network): the request may have been recorded.
       setUnsure(!(e instanceof ApiError))
+      onOutcome?.(approval.ref, 'failed')
       // Whatever went wrong, read the ask again: its real state is the only source of truth.
-      await client.invalidateQueries({ queryKey: nowKey })
+      await reread()
     } finally {
       inFlight.current = false
       setSending(false)
@@ -79,15 +92,21 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
   }
 
   // Keyboard and screen-reader users land on what just happened.
-  useEffect(() => { if (error) alertRef.current?.focus() }, [error])
+  // An error takes the focus only from this card or from nowhere: typing in another card goes on,
+  // the alert is still announced (role=alert).
+  useEffect(() => {
+    if (!error) return
+    const active = document.activeElement
+    if (active === null || active === document.body || articleRef.current?.contains(active)) alertRef.current?.focus()
+  }, [error])
   useEffect(() => { if (sent) statusRef.current?.focus() }, [sent])
 
   const submitAnswer = (e: FormEvent) => {
     e.preventDefault()
-    if (approval && pending && draft.text.trim() !== '') void send(() => approvalsApi.answer(approval.ref, draft.text))
+    if (approval && editable && draft.text.trim() !== '') void send(() => approvalsApi.answer(approval.ref, draft.text))
   }
   const decide = (decision: 'approved' | 'rejected') => {
-    if (!approval || !pending) return
+    if (!approval || !editable) return
     const note = draft.note.trim() === '' ? undefined : draft.note
     // A choice only goes with an approval: refusing never "picks" an option.
     const choice = decision === 'approved' && draft.choice !== null ? draft.choice : undefined
@@ -100,6 +119,7 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
 
   return (
     <article
+      ref={articleRef}
       data-ask={ask.event}
       data-state={status ?? 'unknown'}
       className={clsx('mb-1.5 min-w-0 max-w-full border-l-2 px-3 py-2', pending ? 'border-attention' : 'border-line-strong', fresh ? 'now-fresh' : pending && 'bg-attention-soft')}
@@ -125,7 +145,7 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
       {/* Always mounted, so a change of its text is announced (sending, sent, treated elsewhere). */}
       <p ref={statusRef} tabIndex={-1} aria-live="polite"
         className={clsx('m-0 text-xs', (stale || sent) && 'mt-1.5', stale && 'border border-attention bg-attention-soft px-2 py-1 text-ink [overflow-wrap:anywhere]', !stale && 'text-muted')}>
-        {sending ? 'Envoi…' : sent ? (isQuestion ? 'Réponse envoyée.' : 'Décision envoyée.') : stale ? staleText(approval, isQuestion, unsure) : ''}
+        {sending ? 'Envoi…' : holdNote !== undefined && !stale ? holdNote : sent ? (isQuestion ? 'Réponse envoyée.' : 'Décision envoyée.') : stale ? staleText(approval, isQuestion, unsure) + (holdNote !== undefined ? ". " + holdNote : '') : ''}
       </p>
       {open && (
         <div id={`${id}-detail`} className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-2.5">
@@ -143,13 +163,13 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
                 </div>
               )}
               <label htmlFor={`${id}-text`} className="font-orbital-display text-xs font-semibold uppercase tracking-[0.14em] text-muted">Ta réponse</label>
-              <textarea id={`${id}-text`} rows={3} maxLength={ANSWER_MAX} disabled={sending} readOnly={!pending} value={draft.text}
+              <textarea id={`${id}-text`} rows={3} maxLength={ANSWER_MAX} disabled={sending} readOnly={!pending || holdNote !== undefined} value={draft.text}
                 aria-describedby={canAnswer ? undefined : reasonId}
                 onChange={(e) => onDraft(approval!.ref, { text: e.target.value })} className={clsx(inputClass, 'resize-y')} />
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" variant="primary" disabled={!canAnswer} aria-describedby={canAnswer ? undefined : reasonId}>Répondre</Button>
                 {stale && <Button onClick={() => onSent(approval!.ref)}>Effacer le brouillon</Button>}
-                {!canAnswer && <span id={reasonId} className="text-xs text-muted">{reasonFor(status, sending, 'Écris une réponse pour pouvoir répondre.')}</span>}
+                {!canAnswer && <span id={reasonId} className="text-xs text-muted">{reasonFor(status, sending, holdNote, 'Écris une réponse pour pouvoir répondre.')}</span>}
               </div>
             </form>
           )}
@@ -170,14 +190,14 @@ export function AskCard({ ask, now, fresh, draft = EMPTY_DRAFT, onDraft, onSent 
                 </fieldset>
               )}
               <label htmlFor={`${id}-note`} className="font-orbital-display text-xs font-semibold uppercase tracking-[0.14em] text-muted">Note (facultative)</label>
-              <textarea id={`${id}-note`} rows={2} maxLength={NOTE_MAX} disabled={sending} readOnly={!pending} value={draft.note}
+              <textarea id={`${id}-note`} rows={2} maxLength={NOTE_MAX} disabled={sending} readOnly={!pending || holdNote !== undefined} value={draft.note}
                 onChange={(e) => onDraft(approval!.ref, { note: e.target.value })} className={clsx(inputClass, 'resize-y')} />
               <Consequence ask={ask} />
               <div className="flex flex-wrap items-center gap-3">
                 <Button variant="primary" disabled={!canApprove} aria-describedby={canApprove ? undefined : reasonId} onClick={() => decide('approved')}>Valider</Button>
                 <Button disabled={!editable} onClick={() => decide('rejected')}>Refuser</Button>
                 {stale && <Button onClick={() => onSent(approval!.ref)}>Effacer le brouillon</Button>}
-                {!canApprove && <span id={reasonId} className="text-xs text-muted">{reasonFor(status, sending, 'Choisis une option pour pouvoir valider.')}</span>}
+                {!canApprove && <span id={reasonId} className="text-xs text-muted">{reasonFor(status, sending, holdNote, 'Choisis une option pour pouvoir valider.')}</span>}
               </div>
             </form>
           )}
@@ -200,7 +220,8 @@ function staleText(approval: NowApproval, isQuestion: boolean, unsure: boolean):
 }
 
 /** Why the send button is off, said next to it. */
-function reasonFor(status: NowApproval['status'] | null, sending: boolean, missing: string): string {
+function reasonFor(status: NowApproval['status'] | null, sending: boolean, holdNote: string | undefined, missing: string): string {
+  if (holdNote !== undefined && !sending) return 'Envoi suspendu : l\'état de cette demande doit d\'abord être relu.'
   if (status === 'expired') return 'Cette demande a expiré : l\'agent n\'attend plus de réponse.'
   if (status !== 'pending') return 'Cette demande est déjà traitée.'
   return sending ? 'Envoi en cours.' : missing
