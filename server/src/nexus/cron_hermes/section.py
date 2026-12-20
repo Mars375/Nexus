@@ -30,6 +30,7 @@ from nexus.cron_hermes.settings import (
     CronDirRefused,
     CronSettings,
     check_dir,
+    checked_dir,
 )
 from nexus.cron_hermes.ticker import read_ticker
 from nexus.planning.window import utc
@@ -94,7 +95,10 @@ class CronReader:
     def section(self, measured: datetime, window: Window) -> dict:
         with self._lock:
             last = self._last
-            if last is None or not timedelta(0) <= utc(measured) - utc(last.measured) <= TTL:
+            # Only a newer request past the TTL reads again: a request measured before the
+            # cached read (delayed in the sections before this one) is served the cache, which
+            # never moves back in time.
+            if last is None or utc(measured) - utc(last.measured) > TTL:
                 last = self._last = self._refresh(measured)
                 if last.code is None:
                     self._good = last
@@ -113,10 +117,18 @@ class CronReader:
             "ticker": dict(shown.ticker),
         }
 
+    def _same_folder(self, ident: tuple[int, int]) -> bool:
+        """The folder checked again after the reads, with the identity it had before them.
+        A swap and a swap back, both within the reads, are not seen (a known limit)."""
+        try:
+            return checked_dir(self._configured)[1] == ident
+        except (CronDirMissing, CronDirRefused):
+            return False
+
     def _refresh(self, measured: datetime) -> Outcome:
         code, name = None, None
         try:
-            folder = check_dir(self._configured)
+            folder, ident = checked_dir(self._configured)
         except CronDirMissing:
             code = "cron_dir_missing"
         except CronDirRefused:
@@ -129,6 +141,8 @@ class CronReader:
                 code = exc.code
             except (OSError, ValueError, RecursionError) as exc:
                 code, name = "jobs_unreadable", type(exc).__name__
+        if code is None and not self._same_folder(ident):
+            code = "cron_dir_refused"  # swapped during the reads: what was read is dropped
         if code is not None:
             if name is None:
                 log.warning("cron : %s", code)

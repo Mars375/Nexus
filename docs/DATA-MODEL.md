@@ -239,7 +239,7 @@ Un acteur s'authentifie par un jeton porteur (ADR-020). Table `actor_tokens`, r�
 
 Snapshots datés, jamais source de vérité : `MailThread` (Gmail), `CalendarEvent`, `Commit` / `Branch` / `PullRequest` (Git/GitHub), `MemoryRef` (Hindsight), `Service` (Synapse), `CronJob`, `Quota`. Chacune porte `source`, `external_id`, `measured_at`.
 
-`CronJob` (ADR-028 I5, PR A3a) : **lu à la demande, pas indexé** ni stocké dans `nexus.db` ; servi par la section `cron` de `GET /api/planning` avec `source` (`hermes-cron`), `external_id` sous la forme `ref` = `hermes-cron:<id>` (12 caractères hexadécimaux) et `measured_at` (instant de la lecture de `jobs.json`, 30 s de cache au plus).
+`CronJob` (ADR-028 I5, PR A3a) : **lu à la demande, pas indexé** ni stocké dans `nexus.db` ; servi par la section `cron` de `GET /api/planning` avec `source` (`hermes-cron`), `external_id` sous la forme `ref` = `hermes-cron:<id>` (12 caractères hexadécimaux) et `measured_at` (instant de la lecture de `jobs.json`, rafraîchie au plus toutes les 30 s et à la demande ; après un échec, la dernière lecture réussie reste servie avec `stale: true` : son âge se lit à `measured_at`).
 
 `Quota` : `source` (`opencode-go`, `higgsfield`, `openrouter`…), `window`, `used`, `limit`, `measured_at`, `state` (`ok`, `near-limit`, `exhausted`, `unknown`).
 

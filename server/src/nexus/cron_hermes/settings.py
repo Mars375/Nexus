@@ -69,7 +69,15 @@ def _ident(info: os.stat_result) -> tuple[int, int]:
 
 
 def check_dir(configured: Path) -> Path:
-    """The resolved folder, or `CronDirMissing` / `CronDirRefused` (never carrying the path).
+    """The resolved folder, or `CronDirMissing` / `CronDirRefused` (never carrying the path)."""
+    return checked_dir(configured)[0]
+
+
+def checked_dir(configured: Path) -> tuple[Path, tuple[int, int]]:
+    """The resolved folder and its `(st_dev, st_ino)`, or `CronDirMissing` / `CronDirRefused`.
+
+    The reader checks again after its reads and compares the identity: a folder swapped for a
+    link or another folder while the files were read gives `cron_dir_refused`.
 
     The exception is raised after the `except` block, so that no `OSError` (which carries the
     file name) is chained to it.
@@ -98,4 +106,4 @@ def check_dir(configured: Path) -> Path:
     if (resolved.name != NAME or _is_network(str(resolved))
             or _ident(final) != _ident(info) or is_link(final)):
         raise CronDirRefused
-    return resolved
+    return resolved, _ident(info)

@@ -53,7 +53,9 @@ def _lstat(path: Path) -> os.stat_result:
 def _open(path: Path) -> int:
     kind = None
     try:
-        return os.open(path, OPEN_FLAGS)
+        # Non-blocking: a FIFO swapped in after the `lstat` must not hang the open (POSIX); the
+        # `fstat` below refuses it. No effect on a regular file. `OPEN_FLAGS` is shared: kept.
+        return os.open(path, OPEN_FLAGS | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
         kind = MISSING
     except OSError:

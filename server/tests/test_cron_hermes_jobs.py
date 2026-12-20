@@ -230,3 +230,47 @@ def test_the_read_instant_is_the_one_given(tmp_path):
     folder = cron_dir(tmp_path)
     write_jobs(folder, [job(next_run_at=(NOW - timedelta(hours=1)).isoformat())])
     assert _read(folder).items[0]["late"] is True
+
+
+def test_a_lone_surrogate_is_replaced_before_the_answer(tmp_path):
+    """`json` decodes `\\ud800` into a lone surrogate, which UTF-8 cannot encode (PR 267)."""
+    folder = cron_dir(tmp_path)
+    document = json.dumps({"jobs": [job(name="Nom \ud800", last_error="x\udfff",
+                                        state="\ud800", schedule_display="d\ud800",
+                                        last_status="\udc00")]})
+    write_raw(folder, document.encode("ascii"))
+    [item] = _read(folder).items
+    for value in (item["name"], item["last_error"], item["state_raw"],
+                  item["schedule"]["display"], item["last_status_raw"]):
+        value.encode("utf-8")  # strict: raises on a surrogate
+        assert "\ufffd" in value
+    assert item["name"] == "Nom \ufffd"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO : POSIX seulement")
+def test_a_fifo_swapped_in_before_the_open_does_not_block(tmp_path, monkeypatch):
+    import threading
+
+    folder = cron_dir(tmp_path)
+    write_jobs(folder)
+
+    def swap(path):
+        path.unlink()
+        os.mkfifo(path)
+
+    monkeypatch.setattr(files, "after_lstat", swap)
+    outcome: list = []
+
+    def run():
+        try:
+            _read(folder)
+        except JobsFailed as exc:
+            outcome.append(exc.code)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():  # unblock the open, so that the thread ends
+        os.close(os.open(folder / "jobs.json", os.O_WRONLY | os.O_NONBLOCK))
+        pytest.fail("open blocked on a FIFO")
+    assert outcome == ["jobs_refused"]

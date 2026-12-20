@@ -35,6 +35,7 @@ KINDS = frozenset({"cron", "interval", "once"})
 LAST_STATUSES = frozenset({"ok", "error", "delivery_failed", "delivery_queued", "cancelled",
                            "ambiguous", "queued", "suppressed", "transferred"})
 _ID = re.compile(r"[0-9a-f]{12}")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class _Invalid:
@@ -157,8 +158,12 @@ def _order(item: dict) -> tuple:
 
 
 def _masked(value: object, limit: int) -> str | None:
-    """Masked first, then cut: a cut first could split a secret so that it no longer matches."""
-    return redact(value)[0][:limit] if isinstance(value, str) else None
+    """Masked first, then cut: a cut first could split a secret so that it no longer matches.
+    A lone surrogate (`\\ud800` decoded by `json`) cannot be encoded in UTF-8 and would fail the
+    whole answer: it becomes U+FFFD first."""
+    if not isinstance(value, str):
+        return None
+    return redact(_SURROGATE.sub("\ufffd", value))[0][:limit]
 
 
 def _instant(value: object) -> datetime | None:

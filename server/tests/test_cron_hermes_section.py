@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from conftest import ActorClient, tailscale_json
+from conversations_support import junction, needs_windows, symlink_or_skip
 from cron_hermes_support import (
     EXECUTIONS_OFF,
     ITEM_KEYS,
@@ -287,3 +288,58 @@ def test_the_cache_age_ignores_the_repeated_hour_of_the_autumn_change(client, fo
     freeze(monkeypatch, datetime(2027, 10, 31, 2, 30, 10, tzinfo=paris, fold=1))
     planning(client)
     assert len(seen) > after_first
+
+
+def test_an_older_request_arriving_late_serves_the_cache(folder, monkeypatch):
+    """A request measured before the cached read reaches the reader after it (PR 267)."""
+    reader = CronReader(folder)
+    seen = stat_calls(monkeypatch, folder)
+    newer = reader.section(NOW + timedelta(seconds=1), window_of(None, 14, NOW))
+    after_first = len(seen)
+    older = reader.section(NOW, window_of(None, 14, NOW))
+    assert len(seen) == after_first
+    assert older["measured_at"] == newer["measured_at"] == (NOW + timedelta(seconds=1)).isoformat()
+    assert older["checked_at"] == NOW.isoformat() and older["state"] == "ok"
+    later = reader.section(NOW + timedelta(seconds=31), window_of(None, 14, NOW))
+    assert later["measured_at"] == (NOW + timedelta(seconds=1)).isoformat()
+    assert len(seen) == after_first
+    reader.section(NOW + timedelta(seconds=31, microseconds=1), window_of(None, 14, NOW))
+    assert len(seen) > after_first
+
+
+def _swap_for_link(folder, outside, make_link):
+    """`folder` replaced by a link to `outside` once the folder has been checked."""
+    real = cron_section.read_jobs
+
+    def swapped(path, measured):
+        folder.rename(folder.with_name("cron-ancien"))
+        make_link(folder, outside)
+        return real(path, measured)
+
+    return swapped
+
+
+@needs_windows
+def test_a_folder_swapped_for_a_junction_during_the_read_is_refused(folder, tmp_path,
+                                                                     monkeypatch):
+    outside = cron_dir(tmp_path / "ailleurs")
+    write_jobs(outside, [job(), job(2)])
+    monkeypatch.setattr(cron_section, "read_jobs",
+                        _swap_for_link(folder, outside, junction))
+    answer = CronReader(folder).section(NOW, window_of(None, 14, NOW))
+    assert (answer["state"], answer["code"]) == ("unavailable", "cron_dir_refused")
+    assert answer["items"] == [] and answer["total"] == 0
+
+
+def test_a_folder_swapped_for_a_symlink_during_the_read_is_refused(folder, tmp_path,
+                                                                    monkeypatch):
+    outside = cron_dir(tmp_path / "ailleurs")
+    write_jobs(outside, [job(), job(2)])
+
+    def link(at, target):
+        symlink_or_skip(at, target, directory=True)
+
+    monkeypatch.setattr(cron_section, "read_jobs", _swap_for_link(folder, outside, link))
+    answer = CronReader(folder).section(NOW, window_of(None, 14, NOW))
+    assert (answer["state"], answer["code"]) == ("unavailable", "cron_dir_refused")
+    assert answer["items"] == []
