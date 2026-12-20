@@ -33,7 +33,9 @@ def test_an_empty_base_is_an_honest_ok(client, monkeypatch):
 
     body = planning(client)
 
-    assert list(body) == ["tasks", "asks"]
+    # `cron` is offered but not set up here: `disabled` (PR A3a, test_cron_hermes_section.py).
+    assert list(body) == ["tasks", "asks", "cron"]
+    assert body["cron"]["state"] == "disabled"
     common = {"source": "nexus.db", "measured_at": NOW.isoformat(), "state": "ok", "code": None,
               "window": WINDOW, "items": [], "total": 0, "truncated": False}
     assert body["tasks"] == common | {"overdue": [], "overdue_total": 0,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BeforeValidator
 
 from nexus import permissions
@@ -38,9 +38,10 @@ Day = Annotated[date | None, BeforeValidator(parse_day), Query(alias="from")]
 
 @router.get("")
 def read_planning(
-    session: SessionDep, actor: Annotated[str, Depends(human_planning_actor)],
+    request: Request, session: SessionDep,
+    actor: Annotated[str, Depends(human_planning_actor)],
     first: Day = None,
     days: Annotated[int, Query(ge=1, le=DAYS_MAX)] = DAYS_DEFAULT,
 ) -> dict:
     """Each section with its provenance, its state and the window it read."""
-    return snapshot(session, actor, first, days)
+    return snapshot(session, actor, first, days, getattr(request.app.state, "cron", None))
