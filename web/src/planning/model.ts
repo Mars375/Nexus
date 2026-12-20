@@ -15,21 +15,31 @@ export function addDays(day: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-const KIND_RANK: Record<string, number> = { due: 0, follow_up: 1, ask_due: 2 }
+/** The kind a Hermes cron job takes among the day entries (never sent by the server as an item kind). */
+export const CRON_KIND = 'hermes_cron'
+
+const KIND_RANK: Record<string, number> = { due: 0, follow_up: 1, ask_due: 2, [CRON_KIND]: 3 }
 const refNumber = (ref: string) => Number(/-(\d+)$/.exec(ref)?.[1] ?? Number.MAX_SAFE_INTEGER)
 
-/** The server's order: instants (compared as instants, never as text), then the kind, then the number. */
-export function byInstant(a: PlanningItem, b: PlanningItem): number {
+/** What a day group orders: a task or ask item, or a placed cron job. */
+export type Dated = { kind: string; at: string; day: string; ref: string }
+
+/**
+ * The server's order: instants (compared as instants, never as text), then the kind, then the
+ * number; cron refs (`hermes-cron:<id>`) carry no number and fall back on the reference itself.
+ */
+export function byInstant(a: Dated, b: Dated): number {
   return (Date.parse(a.at) - Date.parse(b.at))
     || ((KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9))
     || (refNumber(a.ref) - refNumber(b.ref))
+    || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0)
 }
 
-export type DayGroup = { day: string; items: PlanningItem[] }
+export type DayGroup<T extends Dated = PlanningItem> = { day: string; items: T[] }
 
 /** One group per `day` that has items (empty days are not shown), days in order. */
-export function groupByDay(items: readonly PlanningItem[]): DayGroup[] {
-  const groups = new Map<string, PlanningItem[]>()
+export function groupByDay<T extends Dated>(items: readonly T[]): DayGroup<T>[] {
+  const groups = new Map<string, T[]>()
   for (const i of [...items].sort(byInstant)) {
     const list = groups.get(i.day)
     if (list) list.push(i)

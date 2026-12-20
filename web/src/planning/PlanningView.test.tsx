@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { asksSection, item, planningReads, serve, show, tasksSection, window14 } from './testSupport'
+import { asksSection, cronOff, cronSection, item, planningReads, serve, show, tasksSection, window14 } from './testSupport'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -8,7 +8,7 @@ const EMPTY = 'Rien de prévu dans cette fenêtre.'
 const group = (name: RegExp | string) => screen.getByRole('region', { name })
 
 test('fenêtre vide, sections ok : la vue le dit, avec la provenance', async () => {
-  serve({ tasks: tasksSection(), asks: asksSection() }); show()
+  serve({ tasks: tasksSection(), asks: asksSection(), cron: cronOff() }); show()
   expect(await screen.findByText(EMPTY)).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 1, name: 'Planning' })).toBeInTheDocument()
   expect(screen.getByText(/source : nexus\.db · mesuré/)).toBeInTheDocument()
@@ -16,7 +16,7 @@ test('fenêtre vide, sections ok : la vue le dit, avec la provenance', async () 
 })
 
 test('par défaut : aujourd\'hui (choisi par le serveur) et 14 jours, sans copie gardée par le navigateur', async () => {
-  const srv = serve({ tasks: tasksSection(), asks: asksSection() }); show()
+  const srv = serve({ tasks: tasksSection(), asks: asksSection(), cron: cronOff() }); show()
   await screen.findByText(EMPTY)
   expect(planningReads(srv)[0]).toBe('/api/planning?days=14')
   expect(srv.inits[0]?.cache).toBe('no-store')
@@ -81,6 +81,7 @@ test('En retard : un groupe à part, avec sa date et son nombre ; coupé, il dit
       overdue_total: 4, overdue_truncated: true,
     }),
     asks: asksSection(),
+    cron: cronOff(),
   }); show()
   const late = await screen.findByRole('region', { name: /En retard/ })
   expect(within(late).getByRole('heading', { level: 2 })).toHaveTextContent('En retard 4')
@@ -148,7 +149,7 @@ test('Suivante et Précédente décalent depuis le jour lu par le serveur ; Aujo
   const srv = serve((url) => {
     const from = new URL(url, 'http://x').searchParams.get('from') ?? '2026-12-19'
     const w = window14(from)
-    return { tasks: tasksSection({ window: w }), asks: asksSection({ window: w }) }
+    return { tasks: tasksSection({ window: w }), asks: asksSection({ window: w }), cron: cronSection({ state: 'disabled', window: w }) }
   })
   show()
   await screen.findByText(EMPTY)
@@ -166,7 +167,7 @@ test('Suivante et Précédente décalent depuis le jour lu par le serveur ; Aujo
 test('la vue se relit d\'elle-même toutes les 60 s', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
-    const srv = serve({ tasks: tasksSection(), asks: asksSection() }); show()
+    const srv = serve({ tasks: tasksSection(), asks: asksSection(), cron: cronOff() }); show()
     await screen.findByText(EMPTY)
     const before = planningReads(srv).length
     await act(() => vi.advanceTimersByTimeAsync(60_000))

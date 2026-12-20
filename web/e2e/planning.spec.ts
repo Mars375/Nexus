@@ -85,18 +85,63 @@ test('la fenêtre se choisit au clavier, sans perdre le focus', async ({ page, r
   await expect(main(page).getByRole('link', { name: far.title })).toBeVisible()
 })
 
+test('tâches planifiées de Hermes : non activées sur le serveur e2e, dit en clair', async ({ page, request }) => {
+  const body = await (await request.get(`${API}/api/planning`, { headers: auth() })).json()
+  expect(body.cron.state).toBe('disabled')
+  await page.goto('/#/planning')
+  await expect(main(page).getByText('Lecture des tâches planifiées de Hermes non activée.')).toBeVisible()
+  await expect(main(page).getByText(/source : hermes-cron/)).toHaveCount(0)
+})
+
+// Stubbed: the shared database keeps the dated tasks of the other specs.
+const measured = new Date().toISOString()
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date())
+const base = { source: 'nexus.db', measured_at: measured, code: null, window: { from: today, days: 14, start: measured, end: measured }, items: [] as unknown[], total: 0, truncated: false }
+const tasks = { ...base, overdue: [], overdue_total: 0, overdue_truncated: false }
+const cron = (over: Record<string, unknown> = {}) => ({
+  ...base, source: 'hermes-cron', checked_at: measured, state: 'ok', stale: false, skipped: 0,
+  executions: { state: 'disabled', code: 'executions_not_read', covered_since: null, complete: false },
+  ticker: { heartbeat_at: measured, last_success_at: measured }, ...over,
+})
+const job = (id: string, over: Record<string, unknown>) => ({
+  ref: `hermes-cron:${id.repeat(12)}`, name: null, state: 'scheduled', state_raw: null, schedule: { kind: 'cron', display: '0 9 * * *' },
+  next_run_at: null, day: null, late: false, last_run_at: null, last_status: null, last_status_raw: null, last_error: null, runs: null, ...over,
+})
+
+test('tâches planifiées de Hermes simulées : un jour, en retard, en pause, en erreur ; capture', async ({ page }) => {
+  const at = (days: number, hour: number) => {
+    const d = new Date(`${today}T12:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + days)
+    const iso = `${d.toISOString().slice(0, 10)}T${String(hour).padStart(2, '0')}:00:00+01:00`
+    return { next_run_at: iso, day: iso.slice(0, 10) }
+  }
+  const items = [
+    job('a', { name: 'Veille inventée', late: true, ...at(-1, 7), last_run_at: at(-2, 7).next_run_at, last_status: 'ok' }),
+    job('b', { name: 'Résumé inventé', ...at(1, 9), last_run_at: `${today}T09:00:00+01:00`, last_status: 'ok' }),
+    job('c', { name: 'Rapport inventé', state: 'error', ...at(2, 18), last_status: 'error', last_error: 'Délai dépassé (inventé)' }),
+    job('d', { name: 'Archivage inventé', state: 'paused' }),
+  ]
+  await page.route('**/api/planning**', (route) => route.fulfill({ json: {
+    tasks: { ...tasks, state: 'ok' }, asks: { ...base, state: 'ok' }, cron: cron({ items, total: items.length }),
+  } }))
+  await page.goto('/#/planning')
+  const late = main(page).getByRole('region', { name: 'Tâches planifiées Hermes en retard 1' })
+  await expect(late.getByText('Veille inventée')).toBeVisible()
+  await expect(main(page).getByRole('region', { name: /^Demain/ }).getByText('Résumé inventé')).toBeVisible()
+  await expect(main(page).getByRole('listitem').filter({ hasText: 'Rapport inventé' })).toContainText('Dernière erreur : Délai dépassé (inventé)')
+  await expect(main(page).getByRole('region', { name: 'Tâches planifiées Hermes sans passage prévu' }).getByText('En pause')).toBeVisible()
+  await expect(main(page).getByRole('link', { name: /inventé/ })).toHaveCount(0)
+  await expect(main(page).getByText(/source : hermes-cron · mesuré/)).toBeVisible()
+  await page.screenshot({ path: 'e2e/screenshots/planning-cron.png', fullPage: true })
+})
+
 test('captures : fenêtre vide et section illisible', async ({ page }) => {
-  // Stubbed: the shared database keeps the dated tasks of the other specs.
-  const measured = new Date().toISOString()
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date())
-  const base = { source: 'nexus.db', measured_at: measured, code: null, window: { from: day, days: 14, start: measured, end: measured }, items: [], total: 0, truncated: false }
-  const tasks = { ...base, overdue: [], overdue_total: 0, overdue_truncated: false }
-  await page.route('**/api/planning**', (route) => route.fulfill({ json: { tasks: { ...tasks, state: 'ok' }, asks: { ...base, state: 'ok' } } }))
+  await page.route('**/api/planning**', (route) => route.fulfill({ json: { tasks: { ...tasks, state: 'ok' }, asks: { ...base, state: 'ok' }, cron: cron({ state: 'disabled' }) } }))
   await page.goto('/#/planning')
   await expect(page.getByText('Rien de prévu dans cette fenêtre.')).toBeVisible()
   await page.screenshot({ path: 'e2e/screenshots/planning-vide.png' })
   await page.unroute('**/api/planning**')
-  await page.route('**/api/planning**', (route) => route.fulfill({ json: { tasks: { ...tasks, state: 'unknown', code: 'db_busy' }, asks: { ...base, state: 'ok' } } }))
+  await page.route('**/api/planning**', (route) => route.fulfill({ json: { tasks: { ...tasks, state: 'unknown', code: 'db_busy' }, asks: { ...base, state: 'ok' }, cron: cron({ state: 'disabled' }) } }))
   await page.reload()
   await expect(page.getByText(/La base de Nexus est occupée/)).toBeVisible()
   await expect(page.getByText('Rien de prévu dans cette fenêtre.')).toHaveCount(0)

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
 import { createElement } from 'react'
 import { vi } from 'vitest'
-import type { PlanningItem, PlanningPage, PlanningSection, PlanningTasks, PlanningWindow } from './planningApi'
+import type { CronJob, PlanningCron, PlanningItem, PlanningPage, PlanningSection, PlanningTasks, PlanningWindow } from './planningApi'
 import { PlanningView } from './PlanningView'
 
 export const item = (over: Partial<PlanningItem> = {}): PlanningItem => ({
@@ -33,6 +33,25 @@ export const tasksSection = (over: Partial<PlanningTasks> = {}): PlanningTasks =
     ...asksSection({ items }), overdue, overdue_total: overdue.length, overdue_truncated: false, ...over,
   }
 }
+
+/** An invented Hermes job (no real name), `scheduled`, due tomorrow 09:00 Paris. */
+export const cronJob = (over: Partial<CronJob> = {}): CronJob => ({
+  ref: 'hermes-cron:0123456789ab', name: 'Résumé inventé', state: 'scheduled', state_raw: null,
+  schedule: { kind: 'cron', display: '0 9 * * *' }, next_run_at: '2026-12-20T09:00:00+01:00', day: '2026-12-20',
+  late: false, last_run_at: null, last_status: null, last_status_raw: null, last_error: null, runs: null, ...over,
+})
+
+export const cronSection = (over: Partial<PlanningCron> = {}): PlanningCron => {
+  const items = over.items ?? []
+  return {
+    ...asksSection(), source: 'hermes-cron', checked_at: MEASURED, items, total: items.length, stale: false, skipped: 0,
+    executions: { state: 'disabled', code: 'executions_not_read', covered_since: null, complete: false },
+    ticker: { heartbeat_at: null, last_success_at: null }, ...over,
+  }
+}
+
+/** The answer of a server without the cron setting: what most tests need. */
+export const cronOff = () => cronSection({ state: 'disabled' })
 
 export type Server = {
   /** The answer, from the URL read (the window asked). */
