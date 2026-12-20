@@ -76,6 +76,9 @@ export default defineConfig({
         NEXUS_CHAT_HERMES_GATEWAY: '1',
         NEXUS_HERMES_BIN: hermes.bin,
         NEXUS_HERMES_PROFILE: 'default',
+        // Blank: the Hermes cron reading stays off (`disabled`), never inherited from the machine,
+        // so no run reads Loïc's real cron folder; planning.spec simulates jobs by route instead.
+        NEXUS_CRON_HERMES_DIR: '',
         // Outside Windows, Nexus registers `codex` only with this setting (process stop not guaranteed,
         // spec #186 §4.3): Linux CI sets it for the fake Codex; on Windows it stays unset (job object).
         ...(process.platform === 'win32' ? {} : { NEXUS_RUN_WEAK_CONTAINMENT: '1' }),

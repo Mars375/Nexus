@@ -2,8 +2,11 @@ import clsx from 'clsx'
 import { useId, useState, type ReactNode } from 'react'
 import { Provenance } from '@/Provenance'
 import { Button } from '@/ui'
+import { allSectionsRead, cronShown, isCronEntry, placeCron, type CronEntry } from './cronModel'
+import { CronFooter, CronRow } from './CronRows'
+import { cronSectionText, cronWhen } from './cronVocabulary'
 import { addDays, groupByDay, itemHref, parisDay } from './model'
-import type { PlanningItem, PlanningPage, PlanningSection } from './planningApi'
+import type { PlanningCron, PlanningItem, PlanningPage, SectionOf } from './planningApi'
 import { usePlanning } from './queries'
 import { agentLabel, dateTimeOf, dayHeading, kindLabel, sectionStateText, statusLabel, timeOf, windowText } from './vocabulary'
 
@@ -47,7 +50,7 @@ function Row({ item, when }: { item: PlanningItem; when: string }) {
 }
 
 /** « N … de plus » under a list the server cut: the last days shown may lack items (plan A2a P6). */
-function Cut({ section, what }: { section: PlanningSection; what: string }) {
+function Cut({ section, what }: { section: SectionOf<unknown>; what: string }) {
   const more = section.total - section.items.length
   if (!section.truncated || more <= 0) return null
   return (
@@ -57,22 +60,35 @@ function Cut({ section, what }: { section: PlanningSection; what: string }) {
   )
 }
 
-function Notice({ section, what }: { section: PlanningSection | undefined; what: string }) {
+function Notice({ section, what }: { section: SectionOf<unknown> | undefined; what: string }) {
   if (!section) return <p className="m-0 text-xs text-muted">Ce serveur Nexus ne fournit pas encore {what} : mets-le à jour pour les voir ici.</p>
   const text = sectionStateText(section.state, section.code, what)
   return text === null ? null : <p className={clsx('m-0 text-xs', section.state === 'unknown' ? 'text-unknown' : 'text-muted')}>{text}</p>
 }
 
+/** The cron section's sentence, in the unknown colour when its jobs are not established. */
+function CronNotice({ section, today }: { section: PlanningCron | undefined; today: string }) {
+  const text = cronSectionText(section, today)
+  if (text === null) return null
+  const unknown = section !== undefined && section.state !== 'disabled'
+  return <p className={clsx('m-0 text-xs', unknown ? 'text-unknown' : 'text-muted')}>{text}</p>
+}
+
 function Body({ page, today }: { page: PlanningPage; today: string }) {
-  const { tasks, asks } = page
+  const { tasks, asks, cron } = page
   const tasksOk = tasks?.state === 'ok'
   const asksOk = asks?.state === 'ok'
-  const days = groupByDay([...(tasksOk ? tasks.items : []), ...(asksOk ? asks.items : [])])
+  // A failed cron read still shows the last good one (`stale`), with its notice.
+  const placed = cronShown(cron) ? placeCron(cron) : null
+  const days = groupByDay<PlanningItem | CronEntry>([
+    ...(tasksOk ? tasks.items : []), ...(asksOk ? asks.items : []), ...(placed?.dated ?? []),
+  ])
   const overdueLeft = tasksOk ? tasks.overdue_total - tasks.overdue.length : 0
   return (
     <>
       <Notice section={tasks} what={WHAT.tasks} />
       <Notice section={asks} what={WHAT.asks} />
+      <CronNotice section={cron} today={today} />
       {tasks && !tasksOk && (
         <Group title="En retard" late>
           <p className="m-0 text-xs text-unknown">Inconnu : les tâches n'ont pas pu être lues, ce qui est en retard n'est pas établi.</p>
@@ -88,24 +104,43 @@ function Body({ page, today }: { page: PlanningPage; today: string }) {
           )}
         </Group>
       )}
+      {/* Late cron jobs apart from the overdue tasks: their counts never mix. */}
+      {placed && placed.late.length > 0 && (
+        <Group title={`Tâches planifiées Hermes en retard ${placed.late.length}`} late>
+          <ul className="m-0 list-none p-0">
+            {placed.late.map((j) => <CronRow key={j.ref} job={j} when={cronWhen(j, today)} today={today} />)}
+          </ul>
+        </Group>
+      )}
       {days.map((g) => (
         <Group key={g.day} title={dayHeading(g.day, today)}>
           <ul className="m-0 list-none p-0">
-            {g.items.map((i) => <Row key={`${i.kind}-${i.ref}`} item={i} when={timeOf(i.at)} />)}
+            {g.items.map((i) => isCronEntry(i)
+              ? <CronRow key={`${i.kind}-${i.ref}`} job={i.job} when={timeOf(i.at)} today={today} />
+              : <Row key={`${i.kind}-${i.ref}`} item={i} when={timeOf(i.at)} />)}
           </ul>
         </Group>
       ))}
       {/* « Nothing planned » only when every section was read: an unknown one does not mean nothing. */}
-      {days.length === 0 && tasksOk && asksOk && <p className="m-0 text-muted">Rien de prévu dans cette fenêtre.</p>}
+      {days.length === 0 && allSectionsRead(page) && <p className="m-0 text-muted">Rien de prévu dans cette fenêtre.</p>}
+      {placed && placed.apart.length > 0 && (
+        <Group title="Tâches planifiées Hermes sans passage prévu">
+          <ul className="m-0 list-none p-0">
+            {placed.apart.map((j) => <CronRow key={j.ref} job={j} when={cronWhen(j, today)} today={today} />)}
+          </ul>
+        </Group>
+      )}
       {tasksOk && <Cut section={tasks} what="échéances de tâches" />}
       {asksOk && <Cut section={asks} what="échéances de demandes" />}
+      {placed && cron && <CronFooter section={cron} placement={placed} today={today} />}
     </>
   )
 }
 
 /**
  * Planning (VIEWS §5): what comes. Lot A shows the due dates and follow-ups of the tasks and the
- * deadlines of the asks, grouped by the Paris day the server gives; overdue ones apart.
+ * deadlines of the asks, grouped by the Paris day the server gives; overdue ones apart. The Hermes
+ * cron jobs (A3b) join the days of the window; late ones and those with no planned run have their own group.
  */
 export function PlanningView() {
   const [from, setFrom] = useState<string | null>(null)
