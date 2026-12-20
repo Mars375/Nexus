@@ -180,7 +180,7 @@ def test_a_file_swapped_between_lstat_and_open_is_refused(tmp_path, monkeypatch)
     write_jobs(folder)
 
     def swap(path):
-        path.unlink()
+        path.rename(path.with_name("jobs.json.old"))  # keep the old inode alive: no number reuse
         write_jobs(folder, [job(), job(2)])
 
     monkeypatch.setattr(files, "after_lstat", swap)
